@@ -1,0 +1,1393 @@
+// ============================================================================
+// AGENCE ROSE — Schéma Prisma (PostgreSQL)
+// Basé sur le Cahier des charges fonctionnel et technique V2.1
+// Backend cible : NestJS + PostgreSQL + Prisma
+// ============================================================================
+
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "binary"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum Currency {
+  USD
+  CDF
+}
+
+model ExchangeRate {
+  id            String   @id @default(uuid())
+  fromCurrency  Currency
+  toCurrency    Currency
+  rate          Decimal  @db.Decimal(12, 6)
+  source        String
+  effectiveDate DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  @@index([fromCurrency, toCurrency, effectiveDate])
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+  DELETED
+}
+
+// Rôles internes (staff) — non cumulables avec les rôles externes
+enum InternalRole {
+  MANAGER // Service de gestion
+  MODERATOR // Conformité / modération
+  FINANCE
+  ADMIN
+  SUPER_ADMIN
+}
+
+// Rôles externes — cumulables (ex: un client peut aussi être propriétaire)
+enum ExternalRole {
+  CLIENT
+  OWNER
+  AGENT
+  PROMOTER
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum PartnershipStatus {
+  PENDING
+  COMPLEMENT_REQUESTED
+  ACCEPTED
+  REJECTED
+  SUSPENDED
+}
+
+enum PropertyType {
+  APARTMENT
+  HOUSE
+  VILLA
+  LAND
+  OFFICE
+  COMMERCIAL
+  LOT
+  OTHER
+}
+
+enum TransactionType {
+  SALE
+  RENTAL_LONG
+  RENTAL_SHORT
+  NEW_DEVELOPMENT
+  COMMERCIAL
+  INVESTMENT
+}
+
+// Cycle de vie complet (section 11 du cahier des charges)
+enum PropertyStatus {
+  DRAFT
+  PENDING_VERIFICATION
+  PENDING_DOCUMENTS
+  PENDING_MANDATE
+  UNDER_REVIEW
+  CORRECTION_REQUESTED
+  REJECTED
+  APPROVED
+  PUBLISHED
+  OPTIONED
+  SOLD_RENTED
+  SUSPENDED
+  ARCHIVED
+}
+
+enum MandateStatus {
+  DRAFT
+  SENT
+  SIGNED
+  EXPIRED
+  CANCELLED
+}
+
+enum LotStatus {
+  AVAILABLE
+  OPTIONED
+  RESERVED
+  SOLD
+  WITHDRAWN
+}
+
+enum LeadSource {
+  PORTAL_CONTACT
+  WHATSAPP
+  CALL
+  ESTIMATION_REQUEST
+  AGENCY_DIRECTORY
+  REFERRAL
+  OTHER
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  FOLLOW_UP
+  CONVERTED
+  LOST
+}
+
+enum InteractionType {
+  CALL
+  WHATSAPP
+  NOTE
+  MEETING
+  EMAIL
+}
+
+enum InternalCrmNoteType {
+  NOTE
+  OUTBOUND_CALL
+  INBOUND_CALL
+  WHATSAPP
+  MEETING
+  VISIT
+  EMAIL
+}
+
+enum InternalCrmNoteResult {
+  ANSWERED
+  NO_ANSWER
+  CALL_BACK
+  INVALID_NUMBER
+  COMPLETED
+  OTHER
+}
+
+enum InternalCrmFollowUpType {
+  CALL
+  WHATSAPP
+  MEETING
+  VISIT
+  OWNER_CONFIRMATION
+  PAYMENT_FOLLOW_UP
+  GENERAL_REMINDER
+}
+
+enum InternalCrmFollowUpStatus {
+  PENDING
+  COMPLETED
+  POSTPONED
+  CANCELLED
+}
+
+enum DealStage {
+  NEW
+  QUALIFIED
+  VISIT
+  NEGOTIATION
+  WON
+  LOST
+}
+
+enum AppointmentStatus {
+  REQUESTED
+  CONFIRMED
+  REFUSED
+  RESCHEDULED
+  CANCELLED
+  COMPLETED
+}
+
+enum AlertFrequency {
+  IMMEDIATE
+  DAILY
+  WEEKLY
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  WHATSAPP
+  PUSH
+  INTERNAL
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  READ
+  FAILED
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  SUSPENDED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  BANK
+  CARD
+  MOBILE_MONEY
+  MANUAL
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  PARTIAL
+  FAILED
+  REFUNDED
+}
+
+enum InvoiceStatus {
+  PENDING
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum CommissionStatus {
+  PENDING
+  PARTIAL
+  PAID
+}
+
+enum TaskPriority {
+  URGENT
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum AttendanceStatus {
+  IN_OFFICE
+  IN_FIELD
+  REMOTE
+  ABSENT
+  COMPLETED
+}
+
+enum CampaignType {
+  FEATURED
+  SPONSORED
+  BOOSTED
+  HOMEPAGE
+  LOCAL_CAMPAIGN
+}
+
+enum ReportReason {
+  INCORRECT
+  DUPLICATE
+  UNAVAILABLE
+  SUSPICIOUS
+  ABUSIVE
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum EstimateType {
+  SALE
+  RENT
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum AgencyMemberRole {
+  ADMIN
+  MANAGER
+  AGENT
+}
+
+enum AgencyMemberStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum AgencyInvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+enum InternalInvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+enum AgencyContactType {
+  CLIENT
+  OWNER
+}
+
+// ============================================================================
+// UTILISATEURS & AUTHENTIFICATION
+// ============================================================================
+
+model User {
+  id                String     @id @default(uuid())
+  email             String?    @unique
+  phone             String?    @unique
+  passwordHash      String
+  firstName         String
+  lastName          String
+  preferredLanguage String     @default("fr")
+  preferredCurrency Currency   @default(USD)
+  status            UserStatus @default(PENDING_VERIFICATION)
+
+  // Interne (staff) vs externe (public)
+  isInternal   Boolean       @default(false)
+  internalRole InternalRole?
+
+  mfaEnabled       Boolean   @default(false)
+  lastLoginAt      DateTime?
+  consentMarketing Boolean   @default(false)
+  consentWhatsapp  Boolean   @default(false)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  roles             UserRoleAssignment[]
+  sessions          Session[]
+  ownerProfile      OwnerProfile?
+  agentProfile      AgentProfile?
+  agencyMemberships AgencyMember[]
+  promoterProfile   Promoter?
+
+  favorites              Favorite[]
+  savedSearches          SavedSearch[]
+  appointments           Appointment[]             @relation("ClientAppointments")
+  assignedAppointments   Appointment[]             @relation("InternalAppointmentAssignee")
+  conversationParts      ConversationParticipant[]
+  messages               Message[]
+  notifications          Notification[]
+  notificationPreference NotificationPreference?
+  auditLogsAsActor       AuditLog[]                @relation("AuditActor")
+  assignedModerationProperties Property[]          @relation("PropertyModerationAssignee")
+  internalInvitations    InternalInvitation[]      @relation("InternalInvitationInviter")
+  supportTickets         SupportTicket[]
+  propertyReports        PropertyReport[]
+  leadsAsClient          Lead[]                    @relation("ClientLeads")
+
+  @@index([status])
+}
+
+// Un utilisateur peut cumuler plusieurs rôles externes (client + propriétaire, etc.)
+model UserRoleAssignment {
+  id        String       @id @default(uuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      ExternalRole
+  createdAt DateTime     @default(now())
+
+  @@unique([userId, role])
+}
+
+model Session {
+  id           String    @id @default(uuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshToken String    @unique
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime  @default(now())
+  revokedAt    DateTime?
+}
+
+// ============================================================================
+// PROFILS : PROPRIÉTAIRE / AGENCE / AGENT / PROMOTEUR
+// ============================================================================
+
+model OwnerProfile {
+  id                 String             @id @default(uuid())
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id])
+  verificationStatus VerificationStatus @default(PENDING)
+  idDocumentUrl      String?
+  createdAt          DateTime           @default(now())
+
+  properties Property[]
+  mandates   Mandate[]
+}
+
+model Agency {
+  id                 String             @id @default(uuid())
+  name               String
+  rccm               String?
+  address            String?
+  description        String?
+  logoUrl            String?
+  publicPhone        String?
+  publicEmail        String?
+  websiteUrl         String?
+  verificationStatus VerificationStatus @default(PENDING)
+  partnershipStatus  PartnershipStatus  @default(PENDING)
+  contractUrl        String?
+  contractStartDate  DateTime?
+  contractEndDate    DateTime?
+  zones              String[] // communes/quartiers couverts
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  agents       AgentProfile[]
+  members      AgencyMember[]
+  invitations  AgencyInvitation[]
+  contacts     AgencyContact[]
+  tasks        Task[]
+  attendance   Attendance[]
+  locations    AgencyLocation[]
+  properties   Property[]
+  subscription Subscription?
+  invoices     Invoice[]
+  commissions  Commission[]
+}
+
+model AgencyContact {
+  id                         String            @id @default(uuid())
+  agencyId                   String
+  agency                     Agency            @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  type                       AgencyContactType
+  fullName                   String
+  email                      String?
+  phone                      String?
+  birthday                   DateTime?         @db.Date
+  whatsapp                   String?
+  notes                      String?
+  company                    String?
+  role                       String?
+  nationality                String?
+  language                   String?
+  budgetMin                  Decimal?          @db.Decimal(14, 2)
+  budgetMax                  Decimal?          @db.Decimal(14, 2)
+  currency                   Currency?
+  interest                   String?
+  preferredCommunes          String[]
+  relationshipStrength       String?
+  privateNotes               String?
+  externalId                 String?
+  clientType                 String?
+  familySize                 Int?
+  importantThings            String?
+  requirementTransactionType String?
+  propertyTypeNeeded         String?
+  urgency                    String?
+  preferredLocation          String?
+  bedroomsNeeded             String?
+  bathroomsNeeded            String?
+  furnishedPreference        String?
+  generatorPreference        String?
+  parkingPreference          String?
+  otherRequirements          String?
+  leadSource                 String?
+  priority                   String?
+  salesStage                 String?
+  decisionMaker              Boolean?
+  nextFollowUpAt             DateTime?
+  preferredContact           String?
+  createdAt                  DateTime          @default(now())
+  updatedAt                  DateTime          @updatedAt
+
+  leads           Lead[]
+  deals           Deal[]
+  ownedProperties Property[]    @relation("ContactOwnedProperties")
+  appointments    Appointment[]
+  tasks           Task[]
+
+  @@index([agencyId, type])
+  @@index([agencyId, fullName])
+  @@index([agencyId, email])
+  @@index([agencyId, phone])
+  @@index([agencyId, externalId])
+}
+
+model InternalCrmClient {
+  id                         String   @id @default(uuid())
+  fullName                   String
+  email                      String?
+  phone                      String?
+  whatsapp                   String?
+  birthday                   DateTime? @db.Date
+  nationality                String?
+  company                    String?
+  role                       String?
+  clientType                 String?
+  familySize                 Int?
+  importantThings            String?
+  requirementTransactionType String?
+  propertyTypeNeeded         String?
+  urgency                    String?
+  preferredLocation          String?
+  budgetMin                  Decimal? @db.Decimal(14, 2)
+  budgetMax                  Decimal? @db.Decimal(14, 2)
+  currency                   Currency @default(USD)
+  bedroomsNeeded             Int?
+  bathroomsNeeded            Int?
+  furnishedPreference        String?
+  generatorPreference        String?
+  parkingPreference          String?
+  leadSource                 String?
+  priority                   String?
+  salesStage                 String?
+  decisionMaker              Boolean  @default(false)
+  nextFollowUpAt             DateTime?
+  preferredContact           String?
+  notes                      String?
+  createdById                String
+  archivedAt                DateTime?
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  activityNotes InternalCrmNote[]
+  followUps     InternalCrmFollowUp[]
+
+  @@index([fullName])
+  @@index([email])
+  @@index([phone])
+  @@index([updatedAt])
+  @@index([archivedAt])
+}
+
+model AgencyLocation {
+  id        String   @id @default(uuid())
+  agencyId  String
+  agency    Agency   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  label     String
+  address   String
+  phone     String?
+  latitude  Float?
+  longitude Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([agencyId])
+}
+
+model AgencyMember {
+  id        String             @id @default(uuid())
+  agencyId  String
+  agency    Agency             @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      AgencyMemberRole   @default(AGENT)
+  status    AgencyMemberStatus @default(ACTIVE)
+  joinedAt  DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@unique([agencyId, userId])
+  @@index([agencyId, status])
+}
+
+model AgencyInvitation {
+  id         String                 @id @default(uuid())
+  agencyId   String
+  agency     Agency                 @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  email      String
+  role       AgencyMemberRole       @default(AGENT)
+  status     AgencyInvitationStatus @default(PENDING)
+  token      String                 @unique
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  createdAt  DateTime               @default(now())
+
+  @@index([agencyId, status])
+  @@index([email])
+}
+
+model InternalInvitation {
+  id          String                   @id @default(uuid())
+  email       String
+  role        InternalRole
+  status      InternalInvitationStatus @default(PENDING)
+  token       String                   @unique
+  invitedById String
+  invitedBy   User                     @relation("InternalInvitationInviter", fields: [invitedById], references: [id], onDelete: Restrict)
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime                 @default(now())
+
+  @@index([email])
+  @@index([status])
+}
+
+model AgentProfile {
+  id                 String             @id @default(uuid())
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id])
+  agencyId           String?
+  agency             Agency?            @relation(fields: [agencyId], references: [id])
+  verificationStatus VerificationStatus @default(PENDING)
+  isInternal         Boolean            @default(false)
+  specialties        String[]
+  languages          String[]
+  photoUrl           String?
+  createdAt          DateTime           @default(now())
+
+  properties   Property[]    @relation("AgentProperties")
+  leads        Lead[]        @relation("AgentLeads")
+  deals        Deal[]        @relation("AgentDeals")
+  commissions  Commission[]  @relation("AgentCommissions")
+  appointments Appointment[] @relation("AgentAppointments")
+  tasks        Task[]
+  attendance   Attendance[]
+}
+
+model Promoter {
+  id                 String             @id @default(uuid())
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id])
+  companyName        String
+  verificationStatus VerificationStatus @default(PENDING)
+  createdAt          DateTime           @default(now())
+
+  programs Program[]
+}
+
+// ============================================================================
+// BIENS IMMOBILIERS
+// ============================================================================
+
+model Property {
+  id              String          @id @default(uuid())
+  reference       String          @unique
+  title           String
+  description     String?
+  type            PropertyType
+  transactionType TransactionType
+  status          PropertyStatus  @default(DRAFT)
+
+  price       Decimal  @db.Decimal(14, 2)
+  currency    Currency @default(USD)
+  pricePeriod String? // ex: "monthly" pour location
+
+  surfaceArea Decimal? @db.Decimal(10, 2)
+  landArea    Decimal? @db.Decimal(10, 2)
+  bedrooms    Int?
+  bathrooms   Int?
+  yearBuilt   Int?
+  condition   String?
+  amenities   String[] // parking, meublé, piscine, groupe électrogène, solaire, etc.
+
+  // Localisation RDC
+  province             String?
+  city                 String?
+  commune              String?
+  neighborhood         String?
+  avenue               String?
+  landmark             String?
+  latitude             Float?
+  longitude            Float?
+  exactLocationConsent Boolean @default(false)
+
+  ownerId        String?
+  owner          OwnerProfile?  @relation(fields: [ownerId], references: [id])
+  ownerContactId String?
+  ownerContact   AgencyContact? @relation("ContactOwnedProperties", fields: [ownerContactId], references: [id])
+  agencyId       String?
+  agency         Agency?        @relation(fields: [agencyId], references: [id])
+  agentId        String?
+  agent          AgentProfile?  @relation("AgentProperties", fields: [agentId], references: [id])
+  moderationAssigneeId String?
+  moderationAssignee User?      @relation("PropertyModerationAssignee", fields: [moderationAssigneeId], references: [id], onDelete: SetNull)
+
+  lotId String? @unique
+  lot   Lot?    @relation(fields: [lotId], references: [id])
+
+  isVerified             Boolean   @default(false)
+  verifiedAt             DateTime?
+  qualityScore           Int?
+  duplicateOfId          String?
+  publishedAt            DateTime?
+  scheduledPublicationAt DateTime?
+  withdrawnAt            DateTime?
+  withdrawalReason       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  media         PropertyMedia[]
+  documents     PropertyDocument[]
+  mandates      Mandate[]
+  favorites     Favorite[]
+  appointments  Appointment[]
+  leads         Lead[]
+  deals         Deal[]
+  priceHistory  PropertyPriceHistory[]
+  statusHistory PropertyStatusHistory[]
+  reports       PropertyReport[]
+  campaigns     PremiumCampaign[]
+  stay          Stay?
+  conversations Conversation[]
+  internalCrmNotes InternalCrmNote[]
+  internalCrmFollowUps InternalCrmFollowUp[]
+
+  @@index([status])
+  @@index([city, commune])
+  @@index([transactionType, type])
+  @@index([moderationAssigneeId, status])
+}
+
+model InternalCrmNote {
+  id                String                @id @default(uuid())
+  clientId          String
+  client            InternalCrmClient     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  propertyId        String?
+  property          Property?             @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  createdById       String
+  type              InternalCrmNoteType
+  result            InternalCrmNoteResult?
+  summary           String
+  nextAction        String?
+  importantReminder String?
+  followUpAt        DateTime?
+  updatedStatus     String?
+  occurredAt        DateTime              @default(now())
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  @@index([clientId, occurredAt])
+  @@index([propertyId, occurredAt])
+  @@index([occurredAt])
+}
+
+model InternalCrmFollowUp {
+  id          String                    @id @default(uuid())
+  clientId    String
+  client      InternalCrmClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  propertyId  String?
+  property    Property?                 @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  createdById String
+  type        InternalCrmFollowUpType
+  status      InternalCrmFollowUpStatus @default(PENDING)
+  reason      String
+  result      String?
+  dueAt       DateTime
+  completedAt DateTime?
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
+
+  @@index([clientId, dueAt])
+  @@index([propertyId, dueAt])
+  @@index([status, dueAt])
+}
+
+model PropertyMedia {
+  id         String   @id @default(uuid())
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  type       String // PHOTO | VIDEO | PLAN | VIRTUAL_TOUR
+  url        String
+  order      Int      @default(0)
+  createdAt  DateTime @default(now())
+}
+
+model PropertyDocument {
+  id         String    @id @default(uuid())
+  propertyId String
+  property   Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  type       String // TITLE | CONTRACT | PROXY | OTHER
+  url        String
+  isPrivate  Boolean   @default(true)
+  uploadedAt DateTime  @default(now())
+  verifiedAt DateTime?
+}
+
+model PropertyPriceHistory {
+  id          String   @id @default(uuid())
+  propertyId  String
+  property    Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  price       Decimal  @db.Decimal(14, 2)
+  currency    Currency
+  changedById String?
+  changedAt   DateTime @default(now())
+}
+
+model PropertyStatusHistory {
+  id          String          @id @default(uuid())
+  propertyId  String
+  property    Property        @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  fromStatus  PropertyStatus?
+  toStatus    PropertyStatus
+  reason      String?
+  changedById String?
+  changedAt   DateTime        @default(now())
+}
+
+model PropertyReport {
+  id         String       @id @default(uuid())
+  propertyId String
+  property   Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  reporterId String?
+  reporter   User?        @relation(fields: [reporterId], references: [id])
+  reason     ReportReason
+  comment    String?
+  status     ReportStatus @default(OPEN)
+  createdAt  DateTime     @default(now())
+}
+
+model Mandate {
+  id          String        @id @default(uuid())
+  ownerId     String
+  owner       OwnerProfile  @relation(fields: [ownerId], references: [id])
+  propertyId  String
+  property    Property      @relation(fields: [propertyId], references: [id])
+  version     Int           @default(1)
+  documentUrl String?
+  status      MandateStatus @default(DRAFT)
+  sentAt      DateTime?
+  signedAt    DateTime?
+  expiresAt   DateTime?
+  createdAt   DateTime      @default(now())
+}
+
+// ============================================================================
+// PROGRAMMES NEUFS (promoteurs)
+// ============================================================================
+
+model Program {
+  id           String    @id @default(uuid())
+  promoterId   String
+  promoter     Promoter  @relation(fields: [promoterId], references: [id])
+  name         String
+  description  String?
+  city         String?
+  commune      String?
+  deliveryDate DateTime?
+  createdAt    DateTime  @default(now())
+
+  buildings Building[]
+  documents ProgramDocument[]
+}
+
+model ProgramDocument {
+  id        String   @id @default(uuid())
+  programId String
+  program   Program  @relation(fields: [programId], references: [id], onDelete: Cascade)
+  type      String // BROCHURE | PRICE_GRID | PLAN
+  url       String
+  updatedAt DateTime @default(now())
+}
+
+model Building {
+  id        String  @id @default(uuid())
+  programId String
+  program   Program @relation(fields: [programId], references: [id], onDelete: Cascade)
+  name      String
+  floors    Int?
+
+  lots Lot[]
+}
+
+model Lot {
+  id          String       @id @default(uuid())
+  buildingId  String
+  building    Building     @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  reference   String
+  type        PropertyType
+  surfaceArea Decimal      @db.Decimal(10, 2)
+  price       Decimal      @db.Decimal(14, 2)
+  currency    Currency     @default(USD)
+  status      LotStatus    @default(AVAILABLE)
+
+  property Property?
+}
+
+// ============================================================================
+// SÉJOURS
+// ============================================================================
+
+model Stay {
+  id            String   @id @default(uuid())
+  propertyId    String   @unique
+  property      Property @relation(fields: [propertyId], references: [id])
+  pricePerNight Decimal  @db.Decimal(10, 2)
+  currency      Currency @default(USD)
+  minStayNights Int?
+
+  availabilities StayAvailability[]
+}
+
+model StayAvailability {
+  id            String   @id @default(uuid())
+  stayId        String
+  stay          Stay     @relation(fields: [stayId], references: [id], onDelete: Cascade)
+  date          DateTime @db.Date
+  isAvailable   Boolean  @default(true)
+  priceOverride Decimal? @db.Decimal(10, 2)
+
+  @@unique([stayId, date])
+}
+
+// ============================================================================
+// CRM — LEADS, PIPELINE, MATCHING
+// ============================================================================
+
+model Lead {
+  id           String         @id @default(uuid())
+  clientUserId String?
+  contactId    String?
+  contact      AgencyContact? @relation(fields: [contactId], references: [id])
+  clientUser   User?          @relation("ClientLeads", fields: [clientUserId], references: [id])
+  fullName     String?
+  email        String?
+  phone        String?
+  source       LeadSource
+  status       LeadStatus     @default(NEW)
+  propertyId   String?
+  property     Property?      @relation(fields: [propertyId], references: [id])
+  agentId      String?
+  agent        AgentProfile?  @relation("AgentLeads", fields: [agentId], references: [id])
+  score        Int?
+  isArchived   Boolean        @default(false)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  notes     LeadNote[]
+  followUps FollowUp[]
+  deals     Deal[]
+  matches   PropertyMatch[]
+  tasks     Task[]
+
+  @@index([agentId])
+  @@index([isArchived])
+  @@index([status, createdAt])
+}
+
+model LeadNote {
+  id        String          @id @default(uuid())
+  leadId    String
+  lead      Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  authorId  String?
+  type      InteractionType
+  content   String
+  createdAt DateTime        @default(now())
+}
+
+model FollowUp {
+  id          String    @id @default(uuid())
+  leadId      String
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  dueAt       DateTime
+  isRecurring Boolean   @default(false)
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+}
+
+model PropertyMatch {
+  id         String   @id @default(uuid())
+  leadId     String
+  lead       Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  propertyId String
+  score      Int
+  factors    Json // critères correspondants / écarts (explicabilité — AI-004)
+  createdAt  DateTime @default(now())
+}
+
+model Deal {
+  id              String           @id @default(uuid())
+  leadId          String?
+  lead            Lead?            @relation(fields: [leadId], references: [id])
+  contactId       String?
+  contact         AgencyContact?   @relation(fields: [contactId], references: [id])
+  propertyId      String
+  property        Property         @relation(fields: [propertyId], references: [id])
+  agentId         String?
+  agent           AgentProfile?    @relation("AgentDeals", fields: [agentId], references: [id])
+  stage           DealStage        @default(NEW)
+  amount          Decimal?         @db.Decimal(14, 2)
+  currency        Currency?
+  lostReason      String?
+  title           String?
+  transactionType TransactionType?
+  depositPaid     Decimal?         @db.Decimal(14, 2)
+  balanceDue      Decimal?         @db.Decimal(14, 2)
+  expectedCloseAt DateTime?
+  priority        String?
+  notes           String?
+  commissionaire  String?
+  createdAt       DateTime         @default(now())
+  closedAt        DateTime?
+
+  commission Commission?
+  tasks      Task[]
+}
+
+model Commission {
+  id          String              @id @default(uuid())
+  dealId      String              @unique
+  deal        Deal                @relation(fields: [dealId], references: [id])
+  agencyId    String?
+  agency      Agency?             @relation(fields: [agencyId], references: [id])
+  agentId     String?
+  agent       AgentProfile?       @relation("AgentCommissions", fields: [agentId], references: [id])
+  amount      Decimal             @db.Decimal(14, 2)
+  currency    Currency            @default(USD)
+  agencyShare Decimal?            @db.Decimal(5, 2) // %
+  agentShare  Decimal?            @db.Decimal(5, 2) // %
+  status      CommissionStatus    @default(PENDING)
+  dueDate     DateTime?
+  paidAt      DateTime?
+  createdAt   DateTime            @default(now())
+  payments    CommissionPayment[]
+}
+
+model CommissionPayment {
+  id           String     @id @default(uuid())
+  commissionId String
+  commission   Commission @relation(fields: [commissionId], references: [id], onDelete: Cascade)
+  amount       Decimal    @db.Decimal(14, 2)
+  currency     Currency   @default(USD)
+  method       String
+  reference    String?
+  paidAt       DateTime?
+  notes        String?
+  createdAt    DateTime   @default(now())
+}
+
+// ============================================================================
+// RENDEZ-VOUS / VISITES
+// ============================================================================
+
+model Appointment {
+  id              String            @id @default(uuid())
+  propertyId      String
+  property        Property          @relation(fields: [propertyId], references: [id])
+  clientId        String?
+  client          User?             @relation("ClientAppointments", fields: [clientId], references: [id])
+  clientContactId String?
+  clientContact   AgencyContact?    @relation(fields: [clientContactId], references: [id])
+  assignedInternalUserId String?
+  assignedInternalUser   User?             @relation("InternalAppointmentAssignee", fields: [assignedInternalUserId], references: [id])
+  agentId         String?
+  agent           AgentProfile?     @relation("AgentAppointments", fields: [agentId], references: [id])
+  requestedSlot   DateTime
+  confirmedSlot   DateTime?
+  status          AppointmentStatus @default(REQUESTED)
+  notes           String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  feedback        String?
+  followUpAt      DateTime?
+  tasks           Task[]
+
+  @@index([assignedInternalUserId])
+
+  // Règle critique RG-002 : une visite confirmée ne réserve jamais le bien.
+}
+
+model Task {
+  id              String         @id @default(uuid())
+  agencyId        String
+  agency          Agency         @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  title           String
+  description     String?
+  priority        TaskPriority   @default(MEDIUM)
+  status          TaskStatus     @default(PENDING)
+  dueAt           DateTime?
+  completedAt     DateTime?
+  assignedAgentId String?
+  assignedAgent   AgentProfile?  @relation(fields: [assignedAgentId], references: [id])
+  contactId       String?
+  contact         AgencyContact? @relation(fields: [contactId], references: [id])
+  leadId          String?
+  lead            Lead?          @relation(fields: [leadId], references: [id])
+  dealId          String?
+  deal            Deal?          @relation(fields: [dealId], references: [id])
+  appointmentId   String?
+  appointment     Appointment?   @relation(fields: [appointmentId], references: [id])
+  outcome         String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([agencyId, status, dueAt])
+  @@index([assignedAgentId])
+}
+
+model Attendance {
+  id          String           @id @default(uuid())
+  agencyId    String
+  agency      Agency           @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  agentId     String
+  agent       AgentProfile     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  date        DateTime         @db.Date
+  clockIn     DateTime?
+  clockOut    DateTime?
+  status      AttendanceStatus @default(IN_OFFICE)
+  leftOffice  Boolean          @default(false)
+  destination String?
+  tasksDone   Int              @default(0)
+  notes       String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([agentId, date])
+  @@index([agencyId, date])
+}
+
+// ============================================================================
+// FAVORIS, ALERTES, MESSAGERIE
+// ============================================================================
+
+model Favorite {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  propertyId String
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  note       String?
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, propertyId])
+}
+
+model SavedSearch {
+  id        String         @id @default(uuid())
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  criteria  Json
+  frequency AlertFrequency @default(DAILY)
+  isActive  Boolean        @default(true)
+  createdAt DateTime       @default(now())
+}
+
+model Conversation {
+  id         String    @id @default(uuid())
+  propertyId String?
+  property   Property? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  createdAt  DateTime  @default(now())
+
+  participants ConversationParticipant[]
+  messages     Message[]
+}
+
+model ConversationParticipant {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id])
+
+  @@unique([conversationId, userId])
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String
+  sender         User         @relation(fields: [senderId], references: [id])
+  content        String
+  attachmentUrl  String?
+  createdAt      DateTime     @default(now())
+  readAt         DateTime?
+}
+
+model Notification {
+  id        String              @id @default(uuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event     String
+  channel   NotificationChannel
+  status    NotificationStatus  @default(PENDING)
+  payload   Json?
+  createdAt DateTime            @default(now())
+  sentAt    DateTime?
+  readAt    DateTime?
+}
+
+model NotificationPreference {
+  id                         String   @id @default(uuid())
+  userId                     String   @unique
+  user                       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emailEnabled               Boolean  @default(true)
+  smsEnabled                 Boolean  @default(false)
+  whatsappEnabled            Boolean  @default(false)
+  newMessageEnabled          Boolean  @default(true)
+  listingStatusEnabled       Boolean  @default(true)
+  appointmentReminderEnabled Boolean  @default(true)
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+}
+
+// ============================================================================
+// MONÉTISATION, ABONNEMENTS, PAIEMENTS
+// ============================================================================
+
+model Plan {
+  id              String   @id @default(uuid())
+  name            String
+  quotaListings   Int
+  quotaUsers      Int
+  quotaLeadsMonth Int
+  priceMonthly    Decimal  @db.Decimal(10, 2)
+  currency        Currency @default(USD)
+
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id          String             @id @default(uuid())
+  agencyId    String             @unique
+  agency      Agency             @relation(fields: [agencyId], references: [id])
+  planId      String
+  plan        Plan               @relation(fields: [planId], references: [id])
+  status      SubscriptionStatus @default(TRIAL)
+  startDate   DateTime           @default(now())
+  endDate     DateTime?
+  renewalDate DateTime?
+  createdAt   DateTime           @default(now())
+}
+
+model Invoice {
+  id       String        @id @default(uuid())
+  agencyId String
+  agency   Agency        @relation(fields: [agencyId], references: [id])
+  amount   Decimal       @db.Decimal(14, 2)
+  currency Currency      @default(USD)
+  status   InvoiceStatus @default(PENDING)
+  dueDate  DateTime
+  issuedAt DateTime      @default(now())
+
+  payments Payment[]
+}
+
+model Payment {
+  id        String        @id @default(uuid())
+  invoiceId String?
+  invoice   Invoice?      @relation(fields: [invoiceId], references: [id])
+  method    PaymentMethod
+  amount    Decimal       @db.Decimal(14, 2)
+  currency  Currency      @default(USD)
+  status    PaymentStatus @default(PENDING)
+  reference String?
+  paidAt    DateTime?
+  createdAt DateTime      @default(now())
+}
+
+model Coupon {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  discountPercent Decimal? @db.Decimal(5, 2)
+  discountAmount  Decimal? @db.Decimal(10, 2)
+  validFrom       DateTime
+  validTo         DateTime
+  maxUses         Int?
+  usedCount       Int      @default(0)
+}
+
+model PremiumCampaign {
+  id             String       @id @default(uuid())
+  propertyId     String
+  property       Property     @relation(fields: [propertyId], references: [id])
+  type           CampaignType
+  startDate      DateTime
+  endDate        DateTime
+  views          Int          @default(0)
+  leadsGenerated Int          @default(0)
+  createdAt      DateTime     @default(now())
+}
+
+// ============================================================================
+// ESTIMATION & DONNÉES DE MARCHÉ
+// ============================================================================
+
+model MarketEstimate {
+  id                String       @id @default(uuid())
+  requestedByUserId String?
+  type              EstimateType
+  propertyType      PropertyType
+  commune           String?
+  neighborhood      String?
+  surfaceArea       Decimal?     @db.Decimal(10, 2)
+  estimatedMin      Decimal      @db.Decimal(14, 2)
+  estimatedMax      Decimal      @db.Decimal(14, 2)
+  currency          Currency     @default(USD)
+  assignedAgentId   String?
+  createdAt         DateTime     @default(now())
+}
+
+model NeighborhoodPriceIndex {
+  id           String       @id @default(uuid())
+  commune      String
+  neighborhood String?
+  propertyType PropertyType
+  avgSalePrice Decimal?     @db.Decimal(14, 2)
+  avgRentPrice Decimal?     @db.Decimal(14, 2)
+  sampleSize   Int
+  periodDate   DateTime     @db.Date
+  currency     Currency     @default(USD)
+}
+
+// ============================================================================
+// ADMINISTRATION, MODÉRATION, AUDIT
+// ============================================================================
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  before     Json?
+  after      Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+
+model SupportTicket {
+  id         String              @id @default(uuid())
+  userId     String?
+  user       User?               @relation(fields: [userId], references: [id])
+  category   String
+  subject    String
+  message    String
+  status     SupportTicketStatus @default(OPEN)
+  slaDueAt   DateTime?
+  createdAt  DateTime            @default(now())
+  resolvedAt DateTime?
+}
+
+model ContentPage {
+  id          String    @id @default(uuid())
+  slug        String
+  locale      String    @default("fr")
+  title       String
+  body        String
+  publishedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([slug, locale])
+}

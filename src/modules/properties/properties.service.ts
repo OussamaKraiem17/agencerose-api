@@ -1,0 +1,935 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from "@nestjs/common";
+import {
+  ExternalRole,
+  InternalRole,
+  PartnershipStatus,
+  PropertyStatus,
+  PropertyType,
+  TransactionType,
+  UserStatus,
+  VerificationStatus,
+} from "@prisma/client";
+import { PrismaService } from "../../prisma/prisma.service";
+import { GeocodingService } from "./geocoding.service";
+import {
+  canManageProperty,
+  propertyAccessInclude,
+  propertyPublicInclude,
+  PropertyWithAccess,
+  withoutAccessRelations,
+} from "./property-access";
+
+const SENSITIVE_ADDRESS_FIELDS = [
+  "province",
+  "city",
+  "commune",
+  "neighborhood",
+  "avenue",
+  "landmark",
+  "latitude",
+  "longitude",
+  "exactLocationConsent",
+] as const;
+
+const TRANSITIONS: Record<PropertyStatus, PropertyStatus[]> = {
+  DRAFT: [
+    PropertyStatus.PENDING_VERIFICATION,
+    PropertyStatus.PENDING_DOCUMENTS,
+    PropertyStatus.ARCHIVED,
+  ],
+  PENDING_VERIFICATION: [
+    PropertyStatus.UNDER_REVIEW,
+    PropertyStatus.CORRECTION_REQUESTED,
+    PropertyStatus.REJECTED,
+    PropertyStatus.ARCHIVED,
+  ],
+  PENDING_DOCUMENTS: [PropertyStatus.PENDING_MANDATE, PropertyStatus.ARCHIVED],
+  PENDING_MANDATE: [PropertyStatus.UNDER_REVIEW, PropertyStatus.ARCHIVED],
+  UNDER_REVIEW: [
+    PropertyStatus.APPROVED,
+    PropertyStatus.CORRECTION_REQUESTED,
+    PropertyStatus.REJECTED,
+    PropertyStatus.ARCHIVED,
+  ],
+  CORRECTION_REQUESTED: [PropertyStatus.UNDER_REVIEW, PropertyStatus.ARCHIVED],
+  REJECTED: [PropertyStatus.ARCHIVED],
+  APPROVED: [PropertyStatus.PUBLISHED, PropertyStatus.ARCHIVED],
+  PUBLISHED: [
+    PropertyStatus.OPTIONED,
+    PropertyStatus.SUSPENDED,
+    PropertyStatus.ARCHIVED,
+  ],
+  OPTIONED: [
+    PropertyStatus.SOLD_RENTED,
+    PropertyStatus.SUSPENDED,
+    PropertyStatus.ARCHIVED,
+  ],
+  SOLD_RENTED: [PropertyStatus.ARCHIVED],
+  SUSPENDED: [PropertyStatus.UNDER_REVIEW, PropertyStatus.ARCHIVED],
+  ARCHIVED: [],
+};
+
+const SEARCH_CLUSTER_THRESHOLD = 200;
+
+@Injectable()
+export class PropertiesService {
+  private readonly logger = new Logger(PropertiesService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly geocodingService: GeocodingService = new GeocodingService(),
+  ) {}
+
+  private static generateReference(): string {
+    const year = new Date().getFullYear();
+    const suffix = Math.floor(100000 + Math.random() * 900000);
+    return `AR-${year}-${suffix}`;
+  }
+
+  private async generateUniqueReference(): Promise<string> {
+    let reference = PropertiesService.generateReference();
+    let attempt = 0;
+
+    while (attempt < 10) {
+      const existing = await this.prisma.property.findUnique({
+        where: { reference },
+        select: { id: true },
+      });
+
+      if (!existing) {
+        return reference;
+      }
+
+      reference = PropertiesService.generateReference();
+      attempt += 1;
+    }
+
+    throw new BadRequestException(
+      "Unable to generate a unique property reference",
+    );
+  }
+
+  private async findProperty(propertyId: string) {
+    const property = await this.prisma.property.findUnique({
+      where: { id: propertyId },
+      include: propertyAccessInclude,
+    });
+    if (!property) {
+      throw new NotFoundException("Property not found");
+    }
+    return property;
+  }
+
+  async findById(propertyId: string) {
+    return withoutAccessRelations(await this.findProperty(propertyId));
+  }
+
+  async findAccessibleById(
+    propertyId: string,
+    userId?: string,
+    isInternal = false,
+  ) {
+    const property = await this.findProperty(propertyId);
+
+    if (
+      property.status === PropertyStatus.PUBLISHED ||
+      isInternal ||
+      (userId && canManageProperty(property, userId))
+    ) {
+      return withoutAccessRelations(property);
+    }
+
+    throw new ForbiddenException("Property is not available for your account");
+  }
+
+  async findDraftsForUser(userId: string) {
+    return this.prisma.property.findMany({
+      where: {
+        status: {
+          in: [PropertyStatus.DRAFT, PropertyStatus.CORRECTION_REQUESTED],
+        },
+        OR: [
+          { owner: { userId } },
+          { agent: { userId } },
+          { agency: { agents: { some: { userId } } } },
+        ],
+      },
+      include: {
+        media: { orderBy: { order: "asc" } },
+        documents: { orderBy: { uploadedAt: "asc" } },
+        statusHistory: { orderBy: { changedAt: "desc" }, take: 5 },
+      },
+      orderBy: { updatedAt: "desc" },
+    });
+  }
+
+  private authorizeUpdate(property: PropertyWithAccess, userId: string) {
+    if (canManageProperty(property, userId)) {
+      return;
+    }
+    throw new ForbiddenException(
+      "User is not authorized to update this property",
+    );
+  }
+
+  private async resolveCreatorProfiles(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        roles: true,
+        ownerProfile: true,
+        agentProfile: {
+          include: {
+            agency: {
+              select: {
+                verificationStatus: true,
+                partnershipStatus: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException("User not found");
+    }
+
+    const roles = new Set(user.roles.map((assignment) => assignment.role));
+    let ownerProfile = user.ownerProfile;
+    let agentProfile = user.agentProfile;
+
+    if (roles.has(ExternalRole.OWNER) && !ownerProfile) {
+      ownerProfile = await this.prisma.ownerProfile.upsert({
+        where: { userId },
+        update: {},
+        create: { userId },
+      });
+    }
+
+    if (roles.has(ExternalRole.AGENT) && !agentProfile) {
+      const createdAgentProfile = await this.prisma.agentProfile.upsert({
+        where: { userId },
+        update: {},
+        create: {
+          userId,
+          specialties: [],
+          languages: [],
+        },
+      });
+      agentProfile = { ...createdAgentProfile, agency: null };
+    }
+
+    if (!ownerProfile && !agentProfile) {
+      throw new ForbiddenException(
+        "An owner or agent profile is required to create a property",
+      );
+    }
+
+    return { ownerProfile, agentProfile };
+  }
+
+  private hasAddressChanged(previous: any, next: any) {
+    return [
+      "province",
+      "city",
+      "commune",
+      "neighborhood",
+      "avenue",
+      "landmark",
+    ].some((field) => previous?.[field] !== next?.[field]);
+  }
+
+  private async tryAutoGeocode(
+    propertyId: string,
+    input: {
+      avenue?: string | null;
+      landmark?: string | null;
+      neighborhood?: string | null;
+      commune?: string | null;
+      city?: string | null;
+      province?: string | null;
+    },
+  ) {
+    try {
+      const geocode = await this.geocodingService.geocode(input);
+      if (!geocode) return;
+
+      await this.prisma.property.update({
+        where: { id: propertyId },
+        data: {
+          latitude: geocode.latitude,
+          longitude: geocode.longitude,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Automatic geocoding skipped for property ${propertyId}: ${message}`,
+      );
+    }
+  }
+
+  private isInternalSearchAuthorized(requesterRoles: string[]) {
+    const allowedRoles = [
+      ExternalRole.AGENT,
+      InternalRole.ADMIN,
+      InternalRole.SUPER_ADMIN,
+    ];
+    return (
+      Array.isArray(requesterRoles) &&
+      requesterRoles.some((role) => allowedRoles.includes(role as any))
+    );
+  }
+
+  private buildSearchWhere(dto: any) {
+    const filters: any[] = [];
+
+    if (dto.type) filters.push({ type: dto.type });
+    if (dto.transactionType)
+      filters.push({ transactionType: dto.transactionType });
+    if (dto.city)
+      filters.push({ city: { contains: dto.city, mode: "insensitive" } });
+    if (dto.commune)
+      filters.push({ commune: { contains: dto.commune, mode: "insensitive" } });
+    if (dto.province)
+      filters.push({
+        province: { contains: dto.province, mode: "insensitive" },
+      });
+    if (dto.bedrooms !== undefined)
+      filters.push({ bedrooms: { gte: dto.bedrooms } });
+    if (dto.bathrooms !== undefined)
+      filters.push({ bathrooms: { gte: dto.bathrooms } });
+    if (dto.isVerified !== undefined)
+      filters.push({ isVerified: dto.isVerified });
+
+    const hasBounds =
+      dto.boundsNorth !== undefined &&
+      dto.boundsSouth !== undefined &&
+      dto.boundsEast !== undefined &&
+      dto.boundsWest !== undefined;
+
+    if (hasBounds) {
+      const minLatitude = Math.min(dto.boundsNorth, dto.boundsSouth);
+      const maxLatitude = Math.max(dto.boundsNorth, dto.boundsSouth);
+      const minLongitude = Math.min(dto.boundsEast, dto.boundsWest);
+      const maxLongitude = Math.max(dto.boundsEast, dto.boundsWest);
+
+      filters.push({
+        latitude: { gte: minLatitude, lte: maxLatitude },
+        longitude: { gte: minLongitude, lte: maxLongitude },
+      });
+    }
+
+    if (
+      dto.latitude !== undefined &&
+      dto.longitude !== undefined &&
+      dto.radiusKm !== undefined
+    ) {
+      filters.push({
+        latitude: { not: null },
+        longitude: { not: null },
+      });
+    }
+
+    if (dto.minPrice !== undefined || dto.maxPrice !== undefined) {
+      const priceFilter: any = {};
+      if (dto.minPrice !== undefined) priceFilter.gte = dto.minPrice;
+      if (dto.maxPrice !== undefined) priceFilter.lte = dto.maxPrice;
+      filters.push({ price: priceFilter });
+    }
+
+    if (dto.minSurfaceArea !== undefined || dto.maxSurfaceArea !== undefined) {
+      const surfaceFilter: any = {};
+      if (dto.minSurfaceArea !== undefined)
+        surfaceFilter.gte = dto.minSurfaceArea;
+      if (dto.maxSurfaceArea !== undefined)
+        surfaceFilter.lte = dto.maxSurfaceArea;
+      filters.push({ surfaceArea: surfaceFilter });
+    }
+
+    if (dto.amenities?.length) {
+      filters.push({ amenities: { hasEvery: dto.amenities } });
+    }
+
+    if (dto.query) {
+      filters.push({
+        OR: [
+          { title: { contains: dto.query, mode: "insensitive" } },
+          { description: { contains: dto.query, mode: "insensitive" } },
+          { reference: { contains: dto.query, mode: "insensitive" } },
+          { city: { contains: dto.query, mode: "insensitive" } },
+          { commune: { contains: dto.query, mode: "insensitive" } },
+          { neighborhood: { contains: dto.query, mode: "insensitive" } },
+          { province: { contains: dto.query, mode: "insensitive" } },
+          { avenue: { contains: dto.query, mode: "insensitive" } },
+          { landmark: { contains: dto.query, mode: "insensitive" } },
+        ],
+      });
+    }
+
+    if (dto.status) {
+      filters.push({ status: dto.status });
+    }
+
+    return filters.length ? { AND: filters } : {};
+  }
+
+  private buildOrderBy(dto: any) {
+    const sortBy = dto.sortBy || "createdAt";
+    const sortOrder = dto.sortOrder || "desc";
+    return { [sortBy]: sortOrder };
+  }
+
+  async searchPublic(dto: any) {
+    const page = dto.page ?? 1;
+    const limit = dto.limit ?? 20;
+    const hasPartialBounds =
+      [dto.boundsNorth, dto.boundsSouth, dto.boundsEast, dto.boundsWest].some(
+        (value) => value !== undefined,
+      ) &&
+      [dto.boundsNorth, dto.boundsSouth, dto.boundsEast, dto.boundsWest].some(
+        (value) => value === undefined,
+      );
+
+    if (hasPartialBounds) {
+      throw new BadRequestException(
+        "A bounding box search requires all four bounds values together: boundsNorth, boundsSouth, boundsEast, boundsWest",
+      );
+    }
+
+    const hasBounds =
+      dto.boundsNorth !== undefined &&
+      dto.boundsSouth !== undefined &&
+      dto.boundsEast !== undefined &&
+      dto.boundsWest !== undefined;
+
+    const hasRadius =
+      dto.latitude !== undefined &&
+      dto.longitude !== undefined &&
+      dto.radiusKm !== undefined;
+
+    if (hasBounds && hasRadius) {
+      throw new BadRequestException(
+        "Bounding box and radius searches cannot be combined in the same request. Use either boundsNorth/boundsSouth/boundsEast/boundsWest or latitude/longitude/radiusKm, not both.",
+      );
+    }
+
+    const geoPredicate = hasRadius
+      ? this.buildGeoFilter(dto.latitude, dto.longitude, dto.radiusKm)
+      : null;
+    const boundsPredicate = hasBounds
+      ? this.buildBoundsFilter(
+          dto.boundsNorth,
+          dto.boundsSouth,
+          dto.boundsEast,
+          dto.boundsWest,
+        )
+      : null;
+
+    const where: any = this.buildSearchWhere(dto);
+    where.status = PropertyStatus.PUBLISHED;
+
+    const [items, total] = await Promise.all([
+      this.prisma.property.findMany({
+        where,
+        orderBy: this.buildOrderBy(dto),
+        skip: (page - 1) * limit,
+        take: limit,
+        include: propertyPublicInclude,
+      }),
+      this.prisma.property.count({ where }),
+    ]);
+
+    const filteredItems = items.filter((item: any) => {
+      if (geoPredicate && !geoPredicate(item)) {
+        return false;
+      }
+
+      if (boundsPredicate && !boundsPredicate(item)) {
+        return false;
+      }
+
+      return true;
+    });
+    const clustered = filteredItems.length > SEARCH_CLUSTER_THRESHOLD;
+
+    return {
+      items: filteredItems,
+      total: geoPredicate ? filteredItems.length : total,
+      page,
+      limit,
+      clustered,
+    };
+  }
+
+  private buildGeoFilter(
+    latitude: number,
+    longitude: number,
+    radiusKm: number,
+  ) {
+    const lat = Number(latitude);
+    const lon = Number(longitude);
+    const radius = Number(radiusKm);
+    const earthRadiusKm = 6371;
+
+    return (property: any) => {
+      if (property.latitude == null || property.longitude == null) {
+        return false;
+      }
+
+      const dLat = ((property.latitude - lat) * Math.PI) / 180;
+      const dLon = ((property.longitude - lon) * Math.PI) / 180;
+      const lat1 = (lat * Math.PI) / 180;
+      const lat2 = (property.latitude * Math.PI) / 180;
+
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.sin(dLon / 2) *
+          Math.sin(dLon / 2) *
+          Math.cos(lat1) *
+          Math.cos(lat2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+      return earthRadiusKm * c <= radius;
+    };
+  }
+
+  private buildBoundsFilter(
+    north: number,
+    south: number,
+    east: number,
+    west: number,
+  ) {
+    const minLatitude = Math.min(Number(north), Number(south));
+    const maxLatitude = Math.max(Number(north), Number(south));
+    const minLongitude = Math.min(Number(east), Number(west));
+    const maxLongitude = Math.max(Number(east), Number(west));
+
+    return (property: any) => {
+      if (property.latitude == null || property.longitude == null) {
+        return false;
+      }
+
+      return (
+        property.latitude >= minLatitude &&
+        property.latitude <= maxLatitude &&
+        property.longitude >= minLongitude &&
+        property.longitude <= maxLongitude
+      );
+    };
+  }
+
+  async searchInternal(dto: any, requesterRoles: string[]) {
+    if (!this.isInternalSearchAuthorized(requesterRoles)) {
+      throw new ForbiddenException(
+        "Requester is not authorized to perform internal property search",
+      );
+    }
+
+    const page = dto.page ?? 1;
+    const limit = dto.limit ?? 20;
+    const where = this.buildSearchWhere(dto);
+
+    const [items, total] = await Promise.all([
+      this.prisma.property.findMany({
+        where,
+        orderBy: this.buildOrderBy(dto),
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.property.count({ where }),
+    ]);
+
+    return { items, total, page, limit };
+  }
+
+  async create(userId: string, dto: any) {
+    const reference = await this.generateUniqueReference();
+    const { ownerProfile, agentProfile } =
+      await this.resolveCreatorProfiles(userId);
+    const isVerifiedAgency = Boolean(
+      agentProfile?.agencyId &&
+      agentProfile.agency?.verificationStatus === VerificationStatus.VERIFIED &&
+      agentProfile.agency?.partnershipStatus === PartnershipStatus.ACCEPTED,
+    );
+
+    const createData = {
+      reference,
+      title: dto.title,
+      description: dto.description,
+      type: dto.type,
+      transactionType: dto.transactionType,
+      status: PropertyStatus.DRAFT,
+      price: dto.price,
+      currency: dto.currency,
+      pricePeriod: dto.pricePeriod,
+      surfaceArea: dto.surfaceArea,
+      landArea: dto.landArea,
+      bedrooms: dto.bedrooms,
+      bathrooms: dto.bathrooms,
+      yearBuilt: dto.yearBuilt,
+      condition: dto.condition,
+      amenities: dto.amenities,
+      province: dto.province,
+      city: dto.city,
+      commune: dto.commune,
+      neighborhood: dto.neighborhood,
+      avenue: dto.avenue,
+      landmark: dto.landmark,
+      latitude: dto.latitude,
+      longitude: dto.longitude,
+      exactLocationConsent: dto.exactLocationConsent,
+      ownerId: ownerProfile?.id,
+      agencyId: agentProfile?.agencyId,
+      agentId: agentProfile?.id,
+      lotId: dto.lotId,
+      qualityScore: dto.qualityScore,
+      duplicateOfId: dto.duplicateOfId,
+      isVerified: isVerifiedAgency,
+      verifiedAt: isVerifiedAgency ? new Date() : undefined,
+      publishedAt: dto.publishedAt,
+      withdrawnAt: dto.withdrawnAt,
+      withdrawalReason: dto.withdrawalReason,
+    };
+
+    const created = await this.prisma.property.create({ data: createData });
+
+    const shouldAutoGeocode =
+      created.latitude == null &&
+      created.longitude == null &&
+      this.hasAddressChanged({} as any, {
+        province: dto.province,
+        city: dto.city,
+        commune: dto.commune,
+        neighborhood: dto.neighborhood,
+        avenue: dto.avenue,
+        landmark: dto.landmark,
+      });
+
+    if (shouldAutoGeocode) {
+      await this.tryAutoGeocode(created.id, {
+        avenue: dto.avenue,
+        landmark: dto.landmark,
+        neighborhood: dto.neighborhood,
+        commune: dto.commune,
+        city: dto.city,
+        province: dto.province,
+      });
+    }
+
+    return created;
+  }
+
+  async update(propertyId: string, userId: string, dto: any) {
+    const property = await this.findProperty(propertyId);
+    this.authorizeUpdate(property, userId);
+
+    const userProvidedCoordinates =
+      dto.latitude !== undefined || dto.longitude !== undefined;
+
+    const updateData: any = {};
+    const allowedFields = [
+      "title",
+      "description",
+      "type",
+      "transactionType",
+      "price",
+      "currency",
+      "pricePeriod",
+      "surfaceArea",
+      "landArea",
+      "bedrooms",
+      "bathrooms",
+      "yearBuilt",
+      "condition",
+      "amenities",
+      "province",
+      "city",
+      "commune",
+      "neighborhood",
+      "avenue",
+      "landmark",
+      "latitude",
+      "longitude",
+      "exactLocationConsent",
+      "agencyId",
+      "agentId",
+      "lotId",
+      "qualityScore",
+      "duplicateOfId",
+      "publishedAt",
+      "withdrawnAt",
+      "withdrawalReason",
+    ] as const;
+
+    for (const key of allowedFields) {
+      if (dto[key] !== undefined) {
+        updateData[key] = dto[key];
+      }
+    }
+
+    const oldPrice = property.price?.toString
+      ? property.price.toString()
+      : property.price;
+    const priceChanged =
+      dto.price !== undefined && String(dto.price) !== String(oldPrice);
+    const addressChangedByPayload = SENSITIVE_ADDRESS_FIELDS.some(
+      (field) => dto[field] !== undefined && dto[field] !== property[field],
+    );
+
+    const statusNeedsRevalidation =
+      (property.status === PropertyStatus.APPROVED ||
+        property.status === PropertyStatus.PUBLISHED) &&
+      (priceChanged || addressChangedByPayload);
+
+    if (statusNeedsRevalidation) {
+      updateData.status = PropertyStatus.UNDER_REVIEW;
+    }
+
+    const updated = await this.prisma.property.update({
+      where: { id: propertyId },
+      data: updateData,
+    });
+
+    if (
+      addressChangedByPayload &&
+      !userProvidedCoordinates &&
+      updated.latitude == null &&
+      updated.longitude == null
+    ) {
+      await this.tryAutoGeocode(propertyId, {
+        avenue: dto.avenue ?? property.avenue,
+        landmark: dto.landmark ?? property.landmark,
+        neighborhood: dto.neighborhood ?? property.neighborhood,
+        commune: dto.commune ?? property.commune,
+        city: dto.city ?? property.city,
+        province: dto.province ?? property.province,
+      });
+    }
+
+    if (priceChanged) {
+      await this.prisma.propertyPriceHistory.create({
+        data: {
+          propertyId,
+          price: dto.price,
+          currency: dto.currency ?? property.currency,
+          changedById: userId,
+        },
+      });
+    }
+
+    if (statusNeedsRevalidation) {
+      await this.prisma.propertyStatusHistory.create({
+        data: {
+          propertyId,
+          fromStatus: property.status,
+          toStatus: PropertyStatus.UNDER_REVIEW,
+          reason: "Revalidation after price or address change",
+          changedById: userId,
+        },
+      });
+    }
+
+    return updated;
+  }
+
+  async geocodeProperty(
+    propertyId: string,
+    userId: string,
+    requesterRoles: string[] = [],
+  ) {
+    const property = await this.findProperty(propertyId);
+    const hasAdminPermission = requesterRoles.some((role) =>
+      ["ADMIN", "AGENT"].includes(String(role)),
+    );
+    const hasOwnershipPermission = canManageProperty(property, userId);
+
+    if (!hasOwnershipPermission && !hasAdminPermission) {
+      throw new ForbiddenException(
+        "Only the property owner, assigned agent, or an admin can trigger geocoding",
+      );
+    }
+
+    const geocode = await this.geocodingService.geocode({
+      avenue: property.avenue,
+      landmark: property.landmark,
+      neighborhood: property.neighborhood,
+      commune: property.commune,
+      city: property.city,
+      province: property.province,
+    });
+
+    if (!geocode) {
+      return {
+        id: property.id,
+        latitude: property.latitude,
+        longitude: property.longitude,
+        geocoded: false,
+      };
+    }
+
+    const updated = await this.prisma.property.update({
+      where: { id: propertyId },
+      data: {
+        latitude: geocode.latitude,
+        longitude: geocode.longitude,
+      },
+    });
+
+    return {
+      id: updated.id,
+      latitude: updated.latitude,
+      longitude: updated.longitude,
+      geocoded: true,
+    };
+  }
+
+  async changeStatus(
+    propertyId: string,
+    actorId: string,
+    dto: { status: PropertyStatus; reason?: string },
+  ) {
+    const property = await this.findProperty(propertyId);
+
+    if (
+      property.status === PropertyStatus.SOLD_RENTED &&
+      dto.status === PropertyStatus.PUBLISHED
+    ) {
+      throw new BadRequestException(
+        "Cannot transition from SOLD_RENTED to PUBLISHED (RG-006)",
+      );
+    }
+
+    const allowed = TRANSITIONS[property.status] || [];
+    if (!allowed.includes(dto.status)) {
+      throw new BadRequestException(
+        `Transition from ${property.status} to ${dto.status} is not allowed`,
+      );
+    }
+
+    const verificationData =
+      dto.status === PropertyStatus.APPROVED
+        ? { isVerified: true, verifiedAt: new Date() }
+        : dto.status === PropertyStatus.PUBLISHED
+          ? { isVerified: true, publishedAt: new Date() }
+          : dto.status === PropertyStatus.CORRECTION_REQUESTED ||
+              dto.status === PropertyStatus.REJECTED
+            ? { isVerified: false, verifiedAt: null, publishedAt: null }
+            : {};
+    const updated = await this.prisma.property.update({
+      where: { id: propertyId },
+      data: { status: dto.status, ...verificationData },
+    });
+
+    await this.prisma.propertyStatusHistory.create({
+      data: {
+        propertyId,
+        fromStatus: property.status,
+        toStatus: dto.status,
+        reason: dto.reason,
+        changedById: actorId,
+      },
+    });
+
+    if (dto.status === PropertyStatus.APPROVED && property.owner?.userId) {
+      await this.prisma.$transaction([
+        this.prisma.userRoleAssignment.upsert({
+          where: {
+            userId_role: {
+              userId: property.owner.userId,
+              role: ExternalRole.OWNER,
+            },
+          },
+          update: {},
+          create: { userId: property.owner.userId, role: ExternalRole.OWNER },
+        }),
+        this.prisma.ownerProfile.update({
+          where: { userId: property.owner.userId },
+          data: { verificationStatus: VerificationStatus.VERIFIED },
+        }),
+        this.prisma.user.update({
+          where: { id: property.owner.userId },
+          data: { status: UserStatus.ACTIVE },
+        }),
+      ]);
+    }
+
+    return updated;
+  }
+
+  async submitForVerification(propertyId: string, userId: string) {
+    const property = await this.findProperty(propertyId);
+    this.authorizeUpdate(property, userId);
+
+    if (property.status === PropertyStatus.PENDING_VERIFICATION) {
+      return withoutAccessRelations(property);
+    }
+
+    if (
+      property.status !== PropertyStatus.DRAFT &&
+      property.status !== PropertyStatus.CORRECTION_REQUESTED
+    ) {
+      throw new BadRequestException(
+        `Only a DRAFT or CORRECTION_REQUESTED property can be submitted for verification; current status is ${property.status}`,
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.property.update({
+        where: { id: propertyId },
+        data: {
+          status: PropertyStatus.PENDING_VERIFICATION,
+          isVerified: false,
+          verifiedAt: null,
+          publishedAt: null,
+        },
+      });
+
+      await tx.propertyStatusHistory.create({
+        data: {
+          propertyId,
+          fromStatus: property.status,
+          toStatus: PropertyStatus.PENDING_VERIFICATION,
+          reason:
+            property.status === PropertyStatus.CORRECTION_REQUESTED
+              ? "Corrections submitted for verification"
+              : "Submitted by owner for verification",
+          changedById: userId,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async withdraw(propertyId: string, userId: string, reason: string) {
+    const property = await this.findProperty(propertyId);
+    if (property.owner?.userId !== userId) {
+      throw new ForbiddenException("Only the owner can withdraw the property");
+    }
+
+    const updated = await this.prisma.property.update({
+      where: { id: propertyId },
+      data: { status: PropertyStatus.ARCHIVED },
+    });
+
+    await this.prisma.propertyStatusHistory.create({
+      data: {
+        propertyId,
+        fromStatus: property.status,
+        toStatus: PropertyStatus.ARCHIVED,
+        reason,
+        changedById: userId,
+      },
+    });
+
+    return updated;
+  }
+}

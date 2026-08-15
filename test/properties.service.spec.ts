@@ -1,0 +1,776 @@
+import { BadRequestException, ForbiddenException } from "@nestjs/common";
+import { PropertyStatus } from "@prisma/client";
+import { readFileSync } from "fs";
+import { join } from "path";
+import { PropertiesService } from "../src/modules/properties/properties.service";
+
+describe("PropertiesService", () => {
+  let service: PropertiesService;
+  let prisma: any;
+
+  const accessRelations = (
+    ownerUserId?: string,
+    agentUserId?: string,
+    agencyUserIds: string[] = [],
+  ) => ({
+    owner: ownerUserId ? { userId: ownerUserId } : null,
+    agent: agentUserId ? { userId: agentUserId } : null,
+    agency: agencyUserIds.length
+      ? { agents: agencyUserIds.map((userId) => ({ userId })) }
+      : null,
+  });
+
+  beforeEach(() => {
+    process.env.MAPBOX_ACCESS_TOKEN = "test-mapbox-token";
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        features: [{ center: [2.3522, 48.8566], place_type: ["address"] }],
+      }),
+    }) as any;
+
+    prisma = {
+      property: {
+        findUnique: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn(),
+        findMany: jest.fn(),
+        count: jest.fn(),
+        delete: jest.fn(),
+      },
+      propertyPriceHistory: {
+        create: jest.fn(),
+      },
+      propertyStatusHistory: {
+        create: jest.fn(),
+      },
+      user: {
+        findUnique: jest.fn(),
+      },
+      userRoleAssignment: {
+        upsert: jest.fn(),
+      },
+      ownerProfile: {
+        upsert: jest.fn(),
+      },
+      agentProfile: {
+        upsert: jest.fn(),
+      },
+    };
+    prisma.$transaction = jest.fn(async (callback: (tx: any) => unknown) =>
+      callback(prisma),
+    );
+
+    service = new PropertiesService(prisma);
+  });
+
+  it("create generates a unique reference and always sets status to DRAFT", async () => {
+    prisma.property.findUnique.mockResolvedValue(null);
+    prisma.user.findUnique.mockResolvedValue({
+      id: "user-1",
+      roles: [{ role: "OWNER" }],
+      ownerProfile: { id: "owner-profile-1", userId: "user-1" },
+      agentProfile: null,
+    });
+    prisma.property.create.mockResolvedValue({
+      id: "prop-1",
+      reference: "AR-2026-123456",
+      status: PropertyStatus.DRAFT,
+    });
+
+    const result = await service.create("user-1", {
+      title: "Nice apartment",
+      type: "APARTMENT",
+      transactionType: "SALE",
+      price: 123456,
+      currency: "USD",
+      status: PropertyStatus.PUBLISHED,
+    });
+
+    expect(prisma.property.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        ownerId: "owner-profile-1",
+        agentId: undefined,
+        agencyId: undefined,
+        status: PropertyStatus.DRAFT,
+        title: "Nice apartment",
+        reference: expect.stringMatching(/^AR-\d{4}-\d{6}$/),
+      }),
+    });
+    expect(result.status).toBe(PropertyStatus.DRAFT);
+  });
+
+  it("create provisions a missing owner profile before storing its profile id", async () => {
+    prisma.property.findUnique.mockResolvedValue(null);
+    prisma.user.findUnique.mockResolvedValue({
+      id: "user-2",
+      roles: [{ role: "OWNER" }],
+      ownerProfile: null,
+      agentProfile: null,
+    });
+    prisma.ownerProfile.upsert.mockResolvedValue({
+      id: "owner-profile-2",
+      userId: "user-2",
+    });
+    prisma.property.create.mockResolvedValue({
+      id: "prop-2",
+      status: PropertyStatus.DRAFT,
+    });
+
+    await service.create("user-2", {
+      title: "House",
+      type: "HOUSE",
+      transactionType: "SALE",
+      price: 200000,
+    });
+
+    expect(prisma.ownerProfile.upsert).toHaveBeenCalledWith({
+      where: { userId: "user-2" },
+      update: {},
+      create: { userId: "user-2" },
+    });
+    expect(prisma.property.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ ownerId: "owner-profile-2" }),
+    });
+  });
+
+  it("automatically verifies properties created by a verified partner agency", async () => {
+    prisma.property.findUnique.mockResolvedValue(null);
+    prisma.user.findUnique.mockResolvedValue({
+      id: "agency-user",
+      roles: [{ role: "AGENT" }],
+      ownerProfile: null,
+      agentProfile: {
+        id: "agent-profile",
+        userId: "agency-user",
+        agencyId: "agency-1",
+        agency: {
+          verificationStatus: "VERIFIED",
+          partnershipStatus: "ACCEPTED",
+        },
+      },
+    });
+    prisma.property.create.mockImplementation(async ({ data }: any) => ({
+      id: "agency-property",
+      latitude: 1,
+      longitude: 1,
+      ...data,
+    }));
+
+    const result = await service.create("agency-user", {
+      title: "Verified agency property",
+      type: "HOUSE",
+      transactionType: "SALE",
+      price: 150000,
+    });
+
+    expect(prisma.property.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        agencyId: "agency-1",
+        agentId: "agent-profile",
+        status: PropertyStatus.DRAFT,
+        isVerified: true,
+        verifiedAt: expect.any(Date),
+      }),
+    });
+    expect(result.isVerified).toBe(true);
+  });
+
+  it("sends a verified agency property to the admin moderation queue", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "agency-property",
+      status: PropertyStatus.DRAFT,
+      isVerified: true,
+      verifiedAt: new Date("2026-08-07T10:00:00Z"),
+      owner: null,
+      agent: { userId: "agency-user" },
+      agency: {
+        verificationStatus: "VERIFIED",
+        partnershipStatus: "ACCEPTED",
+        agents: [{ userId: "agency-user" }],
+      },
+      media: [],
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "agency-property",
+      status: PropertyStatus.PENDING_VERIFICATION,
+      isVerified: false,
+    });
+
+    const result = await service.submitForVerification(
+      "agency-property",
+      "agency-user",
+    );
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "agency-property" },
+      data: {
+        status: PropertyStatus.PENDING_VERIFICATION,
+        isVerified: false,
+        verifiedAt: null,
+        publishedAt: null,
+      },
+    });
+    expect(prisma.propertyStatusHistory.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        fromStatus: PropertyStatus.DRAFT,
+        toStatus: PropertyStatus.PENDING_VERIFICATION,
+      }),
+    });
+    expect(result.status).toBe(PropertyStatus.PENDING_VERIFICATION);
+  });
+
+  it("changeStatus accepts valid transition DRAFT -> PENDING_DOCUMENTS and writes history", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-1",
+      status: PropertyStatus.DRAFT,
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-1",
+      status: PropertyStatus.PENDING_DOCUMENTS,
+    });
+
+    const result = await service.changeStatus("prop-1", "actor-1", {
+      status: PropertyStatus.PENDING_DOCUMENTS,
+      reason: "Documents provided",
+    });
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-1" },
+      data: { status: PropertyStatus.PENDING_DOCUMENTS },
+    });
+    expect(prisma.propertyStatusHistory.create).toHaveBeenCalledWith({
+      data: {
+        propertyId: "prop-1",
+        fromStatus: PropertyStatus.DRAFT,
+        toStatus: PropertyStatus.PENDING_DOCUMENTS,
+        reason: "Documents provided",
+        changedById: "actor-1",
+      },
+    });
+    expect(result.status).toBe(PropertyStatus.PENDING_DOCUMENTS);
+  });
+
+  it("changeStatus accepts valid transition APPROVED -> PUBLISHED", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-2",
+      status: PropertyStatus.APPROVED,
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-2",
+      status: PropertyStatus.PUBLISHED,
+    });
+
+    await service.changeStatus("prop-2", "actor-2", {
+      status: PropertyStatus.PUBLISHED,
+      reason: "Ready for publication",
+    });
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-2" },
+      data: {
+        status: PropertyStatus.PUBLISHED,
+        isVerified: true,
+        publishedAt: expect.any(Date),
+      },
+    });
+    expect(prisma.propertyStatusHistory.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("changeStatus accepts valid transition PUBLISHED -> OPTIONED", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-3",
+      status: PropertyStatus.PUBLISHED,
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-3",
+      status: PropertyStatus.OPTIONED,
+    });
+
+    await service.changeStatus("prop-3", "actor-3", {
+      status: PropertyStatus.OPTIONED,
+      reason: "Option taken",
+    });
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-3" },
+      data: { status: PropertyStatus.OPTIONED },
+    });
+    expect(prisma.propertyStatusHistory.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("changeStatus accepts valid transition OPTIONED -> SOLD_RENTED", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-4",
+      status: PropertyStatus.OPTIONED,
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-4",
+      status: PropertyStatus.SOLD_RENTED,
+    });
+
+    await service.changeStatus("prop-4", "actor-4", {
+      status: PropertyStatus.SOLD_RENTED,
+      reason: "Sale completed",
+    });
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-4" },
+      data: { status: PropertyStatus.SOLD_RENTED },
+    });
+    expect(prisma.propertyStatusHistory.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("changeStatus rejects invalid transition DRAFT -> SOLD_RENTED with explicit error", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-5",
+      status: PropertyStatus.DRAFT,
+    });
+
+    await expect(
+      service.changeStatus("prop-5", "actor-5", {
+        status: PropertyStatus.SOLD_RENTED,
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("update price writes PropertyPriceHistory and revalidates APPROVED property when address changes", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-6",
+      ownerId: "owner-6",
+      ...accessRelations("owner-6"),
+      status: PropertyStatus.APPROVED,
+      price: 1000,
+      currency: "USD",
+      city: "Paris",
+      province: "Ile-de-France",
+      commune: "15",
+      neighborhood: "Village",
+      avenue: "Rue A",
+      landmark: "Near park",
+      latitude: 48.8566,
+      longitude: 2.3522,
+      exactLocationConsent: false,
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-6",
+      status: PropertyStatus.UNDER_REVIEW,
+      price: 1200,
+      city: "Lyon",
+    });
+
+    const result = await service.update("prop-6", "owner-6", {
+      price: 1200,
+      city: "Lyon",
+    });
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-6" },
+      data: expect.objectContaining({
+        price: 1200,
+        city: "Lyon",
+        status: PropertyStatus.UNDER_REVIEW,
+      }),
+    });
+    expect(prisma.propertyPriceHistory.create).toHaveBeenCalledWith({
+      data: {
+        propertyId: "prop-6",
+        price: 1200,
+        currency: "USD",
+        changedById: "owner-6",
+      },
+    });
+    expect(prisma.propertyStatusHistory.create).toHaveBeenCalledWith({
+      data: {
+        propertyId: "prop-6",
+        fromStatus: PropertyStatus.APPROVED,
+        toStatus: PropertyStatus.UNDER_REVIEW,
+        reason: "Revalidation after price or address change",
+        changedById: "owner-6",
+      },
+    });
+    expect(result.status).toBe(PropertyStatus.UNDER_REVIEW);
+  });
+
+  it("searchPublic filters only PUBLISHED properties even when other status filters are passed", async () => {
+    prisma.property.findMany.mockResolvedValue([
+      { id: "prop-10", status: PropertyStatus.PUBLISHED },
+    ]);
+    prisma.property.count.mockResolvedValue(1);
+
+    const result = await service.searchPublic({
+      commune: "Gombe",
+      minPrice: 50000,
+      maxPrice: 200000,
+      status: PropertyStatus.DRAFT,
+      page: 2,
+      limit: 10,
+    });
+
+    expect(prisma.property.findMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        status: PropertyStatus.PUBLISHED,
+        AND: expect.arrayContaining([
+          expect.objectContaining({ commune: "Gombe" }),
+          expect.objectContaining({ price: { gte: 50000, lte: 200000 } }),
+          expect.objectContaining({ status: PropertyStatus.DRAFT }),
+        ]),
+      }),
+      orderBy: { createdAt: "desc" },
+      skip: 10,
+      take: 10,
+    });
+
+    expect(result.items).toEqual([
+      { id: "prop-10", status: PropertyStatus.PUBLISHED },
+    ]);
+    expect(result.total).toBe(1);
+    expect(result.page).toBe(2);
+    expect(result.limit).toBe(10);
+  });
+
+  it("searchPublic filters correctly by price range and commune", async () => {
+    prisma.property.findMany.mockResolvedValue([
+      { id: "prop-11", status: PropertyStatus.PUBLISHED },
+    ]);
+    prisma.property.count.mockResolvedValue(1);
+
+    await service.searchPublic({
+      commune: "Gombe",
+      minPrice: 100000,
+      maxPrice: 150000,
+      page: 1,
+      limit: 5,
+    });
+
+    expect(prisma.property.findMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        status: PropertyStatus.PUBLISHED,
+        AND: expect.arrayContaining([
+          expect.objectContaining({ commune: "Gombe" }),
+          expect.objectContaining({ price: { gte: 100000, lte: 150000 } }),
+        ]),
+      }),
+      orderBy: { createdAt: "desc" },
+      skip: 0,
+      take: 5,
+    });
+  });
+
+  it("update skips geocoding when the address did not change", async () => {
+    const fetchSpy = jest.fn();
+    global.fetch = fetchSpy as any;
+
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-12",
+      ownerId: "owner-12",
+      ...accessRelations("owner-12"),
+      status: PropertyStatus.DRAFT,
+      price: 1000,
+      currency: "USD",
+      province: "Kinshasa",
+      city: "Kinshasa",
+      commune: "Gombe",
+      neighborhood: "Société",
+      avenue: "Avenue du 30 Juin",
+      landmark: "Prés de la mairie",
+      latitude: null,
+      longitude: null,
+      exactLocationConsent: false,
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-12",
+      ownerId: "owner-12",
+      status: PropertyStatus.DRAFT,
+      price: 1500,
+      currency: "USD",
+      latitude: null,
+      longitude: null,
+    });
+
+    await service.update("prop-12", "owner-12", {
+      price: 1500,
+      province: "Kinshasa",
+      city: "Kinshasa",
+      commune: "Gombe",
+      neighborhood: "Société",
+      avenue: "Avenue du 30 Juin",
+      landmark: "Prés de la mairie",
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("update never overwrites manually supplied coordinates", async () => {
+    const fetchSpy = jest.fn();
+    global.fetch = fetchSpy as any;
+
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-13",
+      ownerId: "owner-13",
+      ...accessRelations("owner-13"),
+      status: PropertyStatus.DRAFT,
+      price: 1000,
+      currency: "USD",
+      province: "Kinshasa",
+      city: "Kinshasa",
+      commune: "Gombe",
+      neighborhood: "Société",
+      avenue: "Avenue du 30 Juin",
+      landmark: "Prés de la mairie",
+      latitude: null,
+      longitude: null,
+      exactLocationConsent: false,
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-13",
+      ownerId: "owner-13",
+      status: PropertyStatus.DRAFT,
+      price: 1500,
+      currency: "USD",
+      latitude: -4.321,
+      longitude: 15.312,
+    });
+
+    const result = await service.update("prop-13", "owner-13", {
+      price: 1500,
+      latitude: -4.321,
+      longitude: 15.312,
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-13" },
+      data: expect.objectContaining({
+        price: 1500,
+        latitude: -4.321,
+        longitude: 15.312,
+      }),
+    });
+    expect(result.latitude).toBe(-4.321);
+    expect(result.longitude).toBe(15.312);
+  });
+
+  it("grants OWNER only when an owned property becomes verified", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-verified",
+      status: PropertyStatus.UNDER_REVIEW,
+      ...accessRelations("user-owner"),
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-verified",
+      status: PropertyStatus.APPROVED,
+      isVerified: true,
+    });
+
+    await service.changeStatus("prop-verified", "moderator-1", {
+      status: PropertyStatus.APPROVED,
+      reason: "Verification completed",
+    });
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-verified" },
+      data: {
+        status: PropertyStatus.APPROVED,
+        isVerified: true,
+        verifiedAt: expect.any(Date),
+      },
+    });
+    expect(prisma.userRoleAssignment.upsert).toHaveBeenCalledWith({
+      where: {
+        userId_role: { userId: "user-owner", role: "OWNER" },
+      },
+      update: {},
+      create: { userId: "user-owner", role: "OWNER" },
+    });
+  });
+
+  it("update allows an agent who belongs to the assigned agency", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-agency",
+      status: PropertyStatus.DRAFT,
+      price: 1000,
+      currency: "USD",
+      ...accessRelations(undefined, undefined, ["agency-agent-user"]),
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-agency",
+      title: "Updated by agency",
+      status: PropertyStatus.DRAFT,
+    });
+
+    const result = await service.update("prop-agency", "agency-agent-user", {
+      title: "Updated by agency",
+    });
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-agency" },
+      data: { title: "Updated by agency" },
+    });
+    expect(result.title).toBe("Updated by agency");
+  });
+
+  it("searchPublic pagination returns total independent of take", async () => {
+    prisma.property.findMany.mockResolvedValue([{ id: "prop-12" }]);
+    prisma.property.count.mockResolvedValue(42);
+
+    const result = await service.searchPublic({ page: 3, limit: 5 });
+
+    expect(prisma.property.findMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ status: PropertyStatus.PUBLISHED }),
+      orderBy: { createdAt: "desc" },
+      skip: 10,
+      take: 5,
+    });
+    expect(result.total).toBe(42);
+    expect(result.page).toBe(3);
+    expect(result.limit).toBe(5);
+  });
+
+  it("searchPublic excludes properties outside the requested geolocation radius", async () => {
+    prisma.property.findMany.mockResolvedValue([
+      {
+        id: "prop-near",
+        status: PropertyStatus.PUBLISHED,
+        latitude: -4.3224,
+        longitude: 15.307,
+      },
+      {
+        id: "prop-far",
+        status: PropertyStatus.PUBLISHED,
+        latitude: 0,
+        longitude: 0,
+      },
+    ]);
+
+    const result = await service.searchPublic({
+      latitude: -4.3224,
+      longitude: 15.307,
+      radiusKm: 5,
+      page: 1,
+      limit: 20,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].id).toBe("prop-near");
+    expect(result.total).toBe(1);
+  });
+
+  it("searchPublic excludes properties outside the requested bounding box", async () => {
+    prisma.property.findMany.mockResolvedValue([
+      {
+        id: "prop-in",
+        status: PropertyStatus.PUBLISHED,
+        latitude: -4.319,
+        longitude: 15.305,
+      },
+      {
+        id: "prop-out",
+        status: PropertyStatus.PUBLISHED,
+        latitude: -4.1,
+        longitude: 15.5,
+      },
+    ]);
+    prisma.property.count.mockResolvedValue(1);
+
+    const result = await service.searchPublic({
+      boundsNorth: -4.3,
+      boundsSouth: -4.34,
+      boundsEast: 15.32,
+      boundsWest: 15.29,
+      page: 1,
+      limit: 20,
+    });
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].id).toBe("prop-in");
+    expect(result.total).toBe(1);
+    expect(result.clustered).toBe(false);
+  });
+
+  it("searchPublic rejects a partial bounding box with 400", async () => {
+    await expect(
+      service.searchPublic({
+        boundsNorth: -4.3,
+        page: 1,
+        limit: 20,
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("searchPublic rejects bounds and radius filters used together with 400", async () => {
+    await expect(
+      service.searchPublic({
+        latitude: -4.3224,
+        longitude: 15.307,
+        radiusKm: 5,
+        boundsNorth: -4.3,
+        boundsSouth: -4.34,
+        boundsEast: 15.32,
+        boundsWest: 15.29,
+        page: 1,
+        limit: 20,
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it("searchPublic sets clustered true only when the number of results exceeds the threshold", async () => {
+    prisma.property.findMany.mockResolvedValue(
+      Array.from({ length: 201 }, (_, index) => ({
+        id: `prop-${index}`,
+        status: PropertyStatus.PUBLISHED,
+        latitude: -4.32,
+        longitude: 15.3,
+      })),
+    );
+    prisma.property.count.mockResolvedValue(201);
+
+    const result = await service.searchPublic({
+      boundsNorth: -4.3,
+      boundsSouth: -4.34,
+      boundsEast: 15.32,
+      boundsWest: 15.29,
+      page: 1,
+      limit: 20,
+    });
+
+    expect(result.clustered).toBe(true);
+    expect(result.items).toHaveLength(201);
+  });
+
+  it("searchInternal allows agent roles", async () => {
+    prisma.property.findMany.mockResolvedValue([{ id: "prop-13" }]);
+    prisma.property.count.mockResolvedValue(1);
+
+    const result = await service.searchInternal({ page: 1, limit: 10 }, [
+      "AGENT",
+    ]);
+
+    expect(prisma.property.findMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({}),
+      orderBy: { createdAt: "desc" },
+      skip: 0,
+      take: 10,
+    });
+    expect(result.total).toBe(1);
+  });
+
+  it("searchInternal rejects simple client roles with ForbiddenException", async () => {
+    await expect(
+      service.searchInternal({ page: 1, limit: 10 }, ["CLIENT"]),
+    ).rejects.toThrow(ForbiddenException);
+    expect(prisma.property.findMany).not.toHaveBeenCalled();
+    expect(prisma.property.count).not.toHaveBeenCalled();
+  });
+
+  it("Appointments module does not import PropertiesService for status changes", () => {
+    const appointmentsModule = readFileSync(
+      join(__dirname, "../src/modules/appointments/appointments.module.ts"),
+      "utf8",
+    );
+
+    expect(appointmentsModule).not.toContain("PropertiesService");
+    expect(appointmentsModule).not.toContain("properties.service");
+  });
+});

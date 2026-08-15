@@ -1,0 +1,349 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import {
+  Currency,
+  ExternalRole,
+  UserStatus,
+  VerificationStatus,
+} from "@prisma/client";
+import { PrismaService } from "../../prisma/prisma.service";
+import * as argon2 from "argon2";
+
+function normalizeUserRoles(user: any) {
+  const roles = Array.isArray(user.roles)
+    ? user.roles.map((role: any) =>
+        role && typeof role === "object" ? role.role : role,
+      )
+    : [];
+  const hasVerifiedProperty = Boolean(user.ownerProfile?.properties?.length);
+  return roles.filter(
+    (role: ExternalRole) => role !== ExternalRole.OWNER || hasVerifiedProperty,
+  );
+}
+
+function sanitizeUser(user: any) {
+  delete user.passwordHash;
+  return {
+    ...user,
+    roles: normalizeUserRoles(user),
+  };
+}
+
+@Injectable()
+export class UsersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findById(id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      include: {
+        roles: true,
+        agentProfile: {
+          select: {
+            id: true,
+            agencyId: true,
+            verificationStatus: true,
+            agency: {
+              select: { id: true, name: true, partnershipStatus: true },
+            },
+          },
+        },
+        ownerProfile: {
+          include: {
+            properties: {
+              where: { isVerified: true },
+              select: { id: true },
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException("User not found");
+    }
+
+    return sanitizeUser(user);
+  }
+
+  async updateProfile(
+    id: string,
+    dto: {
+      firstName?: string;
+      lastName?: string;
+      phone?: string;
+      preferredLanguage?: string;
+      preferredCurrency?: Currency;
+      consentMarketing?: boolean;
+      consentWhatsapp?: boolean;
+    },
+  ) {
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) {
+      throw new NotFoundException("User not found");
+    }
+
+    const allowedData: any = {};
+    if (dto.firstName !== undefined) allowedData.firstName = dto.firstName;
+    if (dto.lastName !== undefined) allowedData.lastName = dto.lastName;
+    if (dto.phone !== undefined) {
+      const existingPhone = await this.prisma.user.findFirst({
+        where: { phone: dto.phone, id: { not: id } },
+      });
+      if (existingPhone) throw new ConflictException("Phone already in use");
+      allowedData.phone = dto.phone;
+    }
+    if (dto.preferredLanguage !== undefined)
+      allowedData.preferredLanguage = dto.preferredLanguage;
+    if (dto.preferredCurrency !== undefined)
+      allowedData.preferredCurrency = dto.preferredCurrency;
+    if (dto.consentMarketing !== undefined)
+      allowedData.consentMarketing = dto.consentMarketing;
+    if (dto.consentWhatsapp !== undefined)
+      allowedData.consentWhatsapp = dto.consentWhatsapp;
+
+    const updated = await this.prisma.user.update({
+      where: { id },
+      data: allowedData,
+      include: {
+        roles: true,
+        ownerProfile: {
+          include: {
+            properties: {
+              where: { isVerified: true },
+              select: { id: true },
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+
+    return sanitizeUser(updated);
+  }
+
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+  ) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException("User not found");
+
+    const valid = await argon2
+      .verify(user.passwordHash, currentPassword)
+      .catch(() => false);
+    if (!valid) throw new BadRequestException("Current password is incorrect");
+
+    const passwordHash = await argon2.hash(newPassword);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { passwordHash },
+      }),
+      this.prisma.session.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+
+    return { success: true };
+  }
+
+  async exportPersonalData(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        roles: true,
+        favorites: { include: { property: true } },
+        appointments: { include: { property: true } },
+        conversationParts: {
+          include: {
+            conversation: {
+              include: { messages: true },
+            },
+          },
+        },
+        notifications: true,
+        notificationPreference: true,
+      },
+    });
+    if (!user) throw new NotFoundException("User not found");
+
+    const { passwordHash: _passwordHash, ...safeUser } = user;
+    return { exportedAt: new Date().toISOString(), user: safeUser };
+  }
+
+  async createOwnerProfile(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { ownerProfile: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException("User not found");
+    }
+
+    const ownerProfile =
+      user.ownerProfile ??
+      (await this.prisma.ownerProfile.create({
+        data: { userId },
+      }));
+
+    return ownerProfile;
+  }
+
+  async submitAgentRequest(
+    userId: string,
+    dto: { specialties?: string[]; languages?: string[] },
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { agentProfile: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException("User not found");
+    }
+
+    if (user.agentProfile) {
+      return user.agentProfile;
+    }
+
+    return this.prisma.agentProfile.create({
+      data: {
+        userId,
+        specialties: dto.specialties ?? [],
+        languages: dto.languages ?? [],
+        verificationStatus: VerificationStatus.PENDING,
+      },
+    });
+  }
+
+  async submitPromoterRequest(userId: string, companyName: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { promoterProfile: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException("User not found");
+    }
+
+    if (user.promoterProfile) {
+      return user.promoterProfile;
+    }
+
+    return this.prisma.promoter.create({
+      data: {
+        userId,
+        companyName,
+        verificationStatus: VerificationStatus.PENDING,
+      },
+    });
+  }
+
+  async assignRole(targetUserId: string, role: ExternalRole) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      include: {
+        ownerProfile: true,
+        agentProfile: true,
+        promoterProfile: true,
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException("User not found");
+    }
+
+    if (role === ExternalRole.OWNER) {
+      const verifiedProperty = await this.prisma.property.findFirst({
+        where: { owner: { userId: targetUserId }, isVerified: true },
+        select: { id: true },
+      });
+      if (!verifiedProperty) {
+        throw new ForbiddenException(
+          "User must have a verified property before receiving OWNER role",
+        );
+      }
+    }
+
+    if (role === ExternalRole.AGENT && !user.agentProfile) {
+      throw new ForbiddenException(
+        "User must submit an agent request before approval",
+      );
+    }
+
+    if (role === ExternalRole.PROMOTER && !user.promoterProfile) {
+      throw new ForbiddenException(
+        "User must submit a promoter request before approval",
+      );
+    }
+
+    const existing = await this.prisma.userRoleAssignment.findUnique({
+      where: { userId_role: { userId: targetUserId, role } },
+    });
+
+    if (existing) {
+      throw new ConflictException(`Role ${role} already assigned to user`);
+    }
+
+    await this.prisma.userRoleAssignment.create({
+      data: { userId: targetUserId, role },
+    });
+
+    if (role === ExternalRole.AGENT) {
+      await this.prisma.agentProfile.update({
+        where: { userId: targetUserId },
+        data: { verificationStatus: VerificationStatus.VERIFIED },
+      });
+    }
+
+    if (role === ExternalRole.PROMOTER) {
+      await this.prisma.promoter.update({
+        where: { userId: targetUserId },
+        data: { verificationStatus: VerificationStatus.VERIFIED },
+      });
+    }
+
+    return this.findById(targetUserId);
+  }
+
+  async removeRole(userId: string, role: ExternalRole) {
+    await this.prisma.userRoleAssignment.deleteMany({
+      where: { userId, role },
+    });
+
+    return this.findById(userId);
+  }
+
+  async softDelete(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException("User not found");
+    }
+
+    const anonymizedEmail = `deleted-${userId}@deleted.local`;
+    const anonymizedPhone = `0000000000-${userId}`;
+
+    const deleted = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        status: UserStatus.DELETED,
+        deletedAt: new Date(),
+        email: anonymizedEmail,
+        phone: anonymizedPhone,
+      },
+      include: { roles: true },
+    });
+
+    return sanitizeUser(deleted);
+  }
+}
