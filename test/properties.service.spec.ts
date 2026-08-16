@@ -65,6 +65,33 @@ describe("PropertiesService", () => {
     service = new PropertiesService(prisma);
   });
 
+  it("lists every property owned or managed by the current user", async () => {
+    const listings = [
+      { id: "property-1", status: PropertyStatus.PUBLISHED },
+      { id: "property-2", status: PropertyStatus.CORRECTION_REQUESTED },
+    ];
+    prisma.property.findMany.mockResolvedValue(listings);
+
+    const result = await service.findListingsForUser("user-1");
+
+    expect(prisma.property.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { owner: { userId: "user-1" } },
+          { agent: { userId: "user-1" } },
+          { agency: { agents: { some: { userId: "user-1" } } } },
+        ],
+      },
+      include: {
+        media: { orderBy: { order: "asc" } },
+        documents: { orderBy: { uploadedAt: "asc" } },
+        statusHistory: { orderBy: { changedAt: "desc" }, take: 10 },
+      },
+      orderBy: { updatedAt: "desc" },
+    });
+    expect(result).toEqual(listings);
+  });
+
   it("create generates a unique reference and always sets status to DRAFT", async () => {
     prisma.property.findUnique.mockResolvedValue(null);
     prisma.user.findUnique.mockResolvedValue({

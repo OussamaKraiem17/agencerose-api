@@ -169,6 +169,24 @@ export class PropertiesService {
     });
   }
 
+  async findListingsForUser(userId: string) {
+    return this.prisma.property.findMany({
+      where: {
+        OR: [
+          { owner: { userId } },
+          { agent: { userId } },
+          { agency: { agents: { some: { userId } } } },
+        ],
+      },
+      include: {
+        media: { orderBy: { order: "asc" } },
+        documents: { orderBy: { uploadedAt: "asc" } },
+        statusHistory: { orderBy: { changedAt: "desc" }, take: 10 },
+      },
+      orderBy: { updatedAt: "desc" },
+    });
+  }
+
   private authorizeUpdate(property: PropertyWithAccess, userId: string) {
     if (canManageProperty(property, userId)) {
       return;

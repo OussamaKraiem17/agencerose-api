@@ -53,6 +53,17 @@ export class PropertiesController {
     return this.propertiesService.findDraftsForUser(userId);
   }
 
+  @Get("me/listings")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: "Get all properties owned or managed by the current user",
+  })
+  findMyListings(@Req() req: any) {
+    const userId = req.user?.userId ?? req.user?.sub;
+    return this.propertiesService.findListingsForUser(userId);
+  }
+
   @Get(":id")
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: "Get a property by id, public if published" })
