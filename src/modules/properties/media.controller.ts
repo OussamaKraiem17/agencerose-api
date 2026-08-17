@@ -1,10 +1,27 @@
 import { BadRequestException, Controller, Post, Delete, Patch, Param, Body, UseGuards, Request, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags, ApiOperation, ApiResponse, ApiConsumes } from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
+import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { MediaService } from './media.service';
 import { CreateMediaDto } from './dto/create-media.dto';
 import { UpdateMediaOrderDto } from './dto/update-media-order.dto';
+
+export const MAX_PROPERTY_MEDIA_FILES = 10;
+
+export const PROPERTY_MEDIA_UPLOAD_OPTIONS: MulterOptions = {
+  limits: {
+    fileSize: 10 * 1024 * 1024,
+    files: MAX_PROPERTY_MEDIA_FILES,
+  },
+  fileFilter: (_req, file, callback) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+      callback(new BadRequestException('Only JPEG, PNG and WebP images are accepted'), false);
+      return;
+    }
+    callback(null, true);
+  },
+};
 
 @ApiTags('properties')
 @Controller('properties/:propertyId/media')
@@ -15,16 +32,7 @@ export class MediaController {
   @ApiBearerAuth()
   @Post('upload')
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FilesInterceptor('files', undefined, {
-    limits: { fileSize: 10 * 1024 * 1024 },
-    fileFilter: (_req: any, file: any, callback: (error: Error | null, acceptFile: boolean) => void) => {
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
-        callback(new BadRequestException('Only JPEG, PNG and WebP images are accepted'), false);
-        return;
-      }
-      callback(null, true);
-    },
-  }))
+  @UseInterceptors(FilesInterceptor('files', MAX_PROPERTY_MEDIA_FILES, PROPERTY_MEDIA_UPLOAD_OPTIONS))
   @ApiOperation({ summary: 'Upload property images to Google Drive' })
   async upload(
     @Param('propertyId') propertyId: string,
