@@ -13,11 +13,7 @@ import {
 } from "class-validator";
 import { PropertyStatus, PropertyType, TransactionType } from "@prisma/client";
 
-export class SearchPropertyDto {
-  @IsOptional()
-  @IsEnum(PropertyStatus)
-  status?: PropertyStatus;
-
+export class SearchPublicPropertyDto {
   @IsOptional()
   @IsEnum(PropertyType)
   type?: PropertyType;
@@ -157,4 +153,10 @@ export class SearchPropertyDto {
   @IsOptional()
   @IsIn(["asc", "desc"])
   sortOrder?: "asc" | "desc";
+}
+
+export class SearchPropertyDto extends SearchPublicPropertyDto {
+  @IsOptional()
+  @IsEnum(PropertyStatus)
+  status?: PropertyStatus;
 }

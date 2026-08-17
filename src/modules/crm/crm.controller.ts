@@ -12,6 +12,8 @@ import {
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { Throttle } from "@nestjs/throttler";
+import { RATE_LIMITS } from "../../config/rate-limit";
 import { CrmService } from "./crm.service";
 import { CreateLeadDto } from "./dto/create-lead.dto";
 import { ListLeadsDto } from "./dto/list-leads.dto";
@@ -373,6 +375,7 @@ export class CrmController {
   }
 
   @Post("leads/public")
+  @Throttle({ default: RATE_LIMITS.publicLead })
   createPublic(@Body() dto: CreatePublicLeadDto) {
     return this.crm.createAutomatic({
       propertyId: dto.propertyId,

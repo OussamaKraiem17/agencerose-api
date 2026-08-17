@@ -1,15 +1,15 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import { JwtService } from '@nestjs/jwt';
-import { ConfigService } from '@nestjs/config';
-import * as argon2 from 'argon2';
-import * as request from 'supertest';
-import { AppModule } from '../src/app.module';
-import { PrismaService } from '../src/prisma/prisma.service';
+import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { JwtService } from "@nestjs/jwt";
+import { ConfigService } from "@nestjs/config";
+import * as argon2 from "argon2";
+import * as request from "supertest";
+import { AppModule } from "../src/app.module";
+import { PrismaService } from "../src/prisma/prisma.service";
 
 jest.setTimeout(30000);
 
-describe('PropertiesController (e2e)', () => {
+describe("PropertiesController (e2e)", () => {
   let app: INestApplication;
   let prisma: any;
   let jwtService: JwtService;
@@ -74,13 +74,17 @@ describe('PropertiesController (e2e)', () => {
 
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
     );
-    app.setGlobalPrefix('api/v1');
+    app.setGlobalPrefix("api/v1");
     await app.init();
 
     jwtService = new JwtService({
-      secret: app.get(ConfigService).getOrThrow<string>('JWT_ACCESS_SECRET'),
+      secret: app.get(ConfigService).getOrThrow<string>("JWT_ACCESS_SECRET"),
     });
   });
 
@@ -92,17 +96,36 @@ describe('PropertiesController (e2e)', () => {
     await app.close();
   });
 
-  const tokenForRole = (role: string) =>
-    jwtService.sign({ userId: `${role.toLowerCase()}-1`, roles: [role], internalRole: null, type: 'access' });
+  const tokenForRole = (role: string) => {
+    const userId = `${role.toLowerCase()}-1`;
+    const internalRoles = ["MODERATOR", "ADMIN", "SUPER_ADMIN"];
+    prisma.user.findUnique.mockResolvedValue({
+      id: userId,
+      status: "ACTIVE",
+      deletedAt: null,
+      roles: internalRoles.includes(role) ? [] : [{ role }],
+      internalRole: internalRoles.includes(role) ? role : null,
+    });
+    return jwtService.sign({
+      userId,
+      roles: [role],
+      internalRole: null,
+      type: "access",
+    });
+  };
 
-  it('GET /properties sans filtre retourne uniquement des biens publiés', async () => {
-    prisma.property.findMany.mockResolvedValue([{ id: 'prop-1', status: 'PUBLISHED' }]);
+  it("GET /properties sans filtre retourne uniquement des biens publiés", async () => {
+    prisma.property.findMany.mockResolvedValue([
+      { id: "prop-1", status: "PUBLISHED" },
+    ]);
     prisma.property.count.mockResolvedValue(1);
 
-    const response = await request(app.getHttpServer()).get('/api/v1/properties').expect(200);
+    const response = await request(app.getHttpServer())
+      .get("/api/v1/properties")
+      .expect(200);
 
     expect(response.body).toEqual({
-      items: [{ id: 'prop-1', status: 'PUBLISHED' }],
+      items: [{ id: "prop-1", status: "PUBLISHED" }],
       total: 1,
       page: 1,
       limit: 20,
@@ -112,259 +135,360 @@ describe('PropertiesController (e2e)', () => {
     expect(prisma.property.count).toHaveBeenCalled();
   });
 
-  it('POST /properties sans token renvoie 401', async () => {
+  it("GET /properties refuse le filtre de statut interne", async () => {
     await request(app.getHttpServer())
-      .post('/api/v1/properties')
-      .send({ title: 'Test', type: 'APARTMENT', transactionType: 'SALE', price: 100000, currency: 'USD' })
+      .get("/api/v1/properties?status=DRAFT")
+      .expect(400);
+
+    expect(prisma.property.findMany).not.toHaveBeenCalled();
+  });
+
+  it("POST /properties sans token renvoie 401", async () => {
+    await request(app.getHttpServer())
+      .post("/api/v1/properties")
+      .send({
+        title: "Test",
+        type: "APARTMENT",
+        transactionType: "SALE",
+        price: 100000,
+        currency: "USD",
+      })
       .expect(401);
   });
 
-  it('POST /properties avec token CLIENT renvoie 403', async () => {
-    const passwordHash = await argon2.hash('Password123');
-    prisma.user.findUnique.mockResolvedValueOnce({
-      id: 'client-1',
-      email: 'client@example.com',
-      phone: null,
-      passwordHash,
-      status: 'ACTIVE',
-      internalRole: null,
-      roles: [{ role: 'CLIENT' }],
-    });
-    prisma.session.create.mockResolvedValueOnce({ id: 'client-session' });
+  it("POST /properties avec token CLIENT renvoie 403", async () => {
+    const passwordHash = await argon2.hash("Password123");
+    prisma.user.findUnique
+      .mockResolvedValueOnce({
+        id: "client-1",
+        email: "client@example.com",
+        phone: null,
+        passwordHash,
+        status: "ACTIVE",
+        internalRole: null,
+        roles: [{ role: "CLIENT" }],
+      })
+      .mockResolvedValueOnce({
+        id: "client-1",
+        status: "ACTIVE",
+        deletedAt: null,
+        internalRole: null,
+        roles: [{ role: "CLIENT" }],
+      })
+      .mockResolvedValueOnce({
+        id: "client-1",
+        roles: [{ role: "CLIENT" }],
+        ownerProfile: null,
+        agentProfile: null,
+      });
+    prisma.session.create.mockResolvedValueOnce({ id: "client-session" });
 
     const loginResponse = await request(app.getHttpServer())
-      .post('/api/v1/auth/login')
-      .send({ email: 'client@example.com', password: 'Password123' })
+      .post("/api/v1/auth/login")
+      .send({ email: "client@example.com", password: "Password123" })
       .expect(200);
 
     await request(app.getHttpServer())
-      .post('/api/v1/properties')
-      .set('Authorization', `Bearer ${loginResponse.body.accessToken}`)
-      .send({ title: 'Test', type: 'APARTMENT', transactionType: 'SALE', price: 100000, currency: 'USD' })
+      .post("/api/v1/properties")
+      .set("Authorization", `Bearer ${loginResponse.body.accessToken}`)
+      .send({
+        reference: "CLIENT-TEST",
+        title: "Test",
+        type: "APARTMENT",
+        transactionType: "SALE",
+        price: 100000,
+        currency: "USD",
+      })
       .expect(403);
   });
 
-  it('POST /properties stocke le profil propriétaire lié au User.id authentifié', async () => {
-    const passwordHash = await argon2.hash('Password123');
+  it("POST /properties stocke le profil propriétaire lié au User.id authentifié", async () => {
+    const passwordHash = await argon2.hash("Password123");
     prisma.property.findUnique.mockResolvedValueOnce(null);
     prisma.user.findUnique
       .mockResolvedValueOnce({
-        id: 'owner-1',
-        email: 'owner@example.com',
+        id: "owner-1",
+        email: "owner@example.com",
         phone: null,
         passwordHash,
-        status: 'ACTIVE',
+        status: "ACTIVE",
         internalRole: null,
-        roles: [{ role: 'OWNER' }],
+        roles: [{ role: "OWNER" }],
       })
       .mockResolvedValueOnce({
-        id: 'owner-1',
-        roles: [{ role: 'OWNER' }],
-        ownerProfile: { id: 'owner-profile-1', userId: 'owner-1' },
+        id: "owner-1",
+        status: "ACTIVE",
+        deletedAt: null,
+        internalRole: null,
+        roles: [{ role: "OWNER" }],
+      })
+      .mockResolvedValueOnce({
+        id: "owner-1",
+        roles: [{ role: "OWNER" }],
+        ownerProfile: { id: "owner-profile-1", userId: "owner-1" },
         agentProfile: null,
       });
-    prisma.session.create.mockResolvedValueOnce({ id: 'owner-session' });
+    prisma.session.create.mockResolvedValueOnce({ id: "owner-session" });
     prisma.property.create.mockResolvedValueOnce({
-      id: 'prop-created',
-      status: 'DRAFT',
+      id: "prop-created",
+      status: "DRAFT",
       latitude: null,
       longitude: null,
     });
 
     const loginResponse = await request(app.getHttpServer())
-      .post('/api/v1/auth/login')
-      .send({ email: 'owner@example.com', password: 'Password123' })
+      .post("/api/v1/auth/login")
+      .send({ email: "owner@example.com", password: "Password123" })
       .expect(200);
 
     await request(app.getHttpServer())
-      .post('/api/v1/properties')
-      .set('Authorization', `Bearer ${loginResponse.body.accessToken}`)
+      .post("/api/v1/properties")
+      .set("Authorization", `Bearer ${loginResponse.body.accessToken}`)
       .send({
-        reference: 'IGNORED-BY-SERVICE',
-        title: 'Owner property',
-        type: 'APARTMENT',
-        transactionType: 'SALE',
+        reference: "IGNORED-BY-SERVICE",
+        title: "Owner property",
+        type: "APARTMENT",
+        transactionType: "SALE",
         price: 100000,
-        currency: 'USD',
+        currency: "USD",
       })
       .expect(201);
 
     expect(prisma.property.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        ownerId: 'owner-profile-1',
+        ownerId: "owner-profile-1",
         agentId: undefined,
         agencyId: undefined,
-        status: 'DRAFT',
+        status: "DRAFT",
       }),
     });
   });
 
-  it('GET /properties/:id autorise le User.id lié au profil propriétaire', async () => {
-    const ownerToken = tokenForRole('OWNER');
+  it("GET /properties/:id autorise le User.id lié au profil propriétaire", async () => {
+    const ownerToken = tokenForRole("OWNER");
     prisma.property.findUnique.mockResolvedValueOnce({
-      id: 'prop-draft',
-      status: 'DRAFT',
-      ownerId: 'owner-profile-1',
-      owner: { userId: 'owner-1' },
+      id: "prop-draft",
+      status: "DRAFT",
+      ownerId: "owner-profile-1",
+      owner: { userId: "owner-1" },
       agent: null,
       agency: null,
     });
 
     const response = await request(app.getHttpServer())
-      .get('/api/v1/properties/prop-draft')
-      .set('Authorization', `Bearer ${ownerToken}`)
+      .get("/api/v1/properties/prop-draft")
+      .set("Authorization", `Bearer ${ownerToken}`)
       .expect(200);
 
-    expect(response.body).toEqual({
-      id: 'prop-draft',
-      status: 'DRAFT',
-      ownerId: 'owner-profile-1',
-    });
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        id: "prop-draft",
+        status: "DRAFT",
+        ownerId: "owner-profile-1",
+        agent: null,
+        agency: null,
+      }),
+    );
   });
 
-  it('PATCH /properties/:id par un utilisateur non propriétaire ni agent renvoie 403', async () => {
-    const token = tokenForRole('OWNER');
+  it("PATCH /properties/:id par un utilisateur non propriétaire ni agent renvoie 403", async () => {
+    const token = tokenForRole("OWNER");
     prisma.property.findUnique.mockResolvedValue({
-      id: 'prop-2',
-      owner: { userId: 'other-user' },
-      agent: { userId: 'other-agent' },
-      agency: { agents: [{ userId: 'other-agency-agent' }] },
-      status: 'DRAFT',
+      id: "prop-2",
+      owner: { userId: "other-user" },
+      agent: { userId: "other-agent" },
+      agency: { agents: [{ userId: "other-agency-agent" }] },
+      status: "DRAFT",
       price: 100000,
-      currency: 'USD',
+      currency: "USD",
     });
 
     await request(app.getHttpServer())
-      .patch('/api/v1/properties/prop-2')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ title: 'Updated title' })
+      .patch("/api/v1/properties/prop-2")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ title: "Updated title" })
       .expect(403);
   });
 
-  it('POST /properties/:id/geocode par un utilisateur non propriétaire ni agent renvoie 403', async () => {
-    const clientToken = tokenForRole('CLIENT');
+  it("POST /properties/:id/geocode par un utilisateur non propriétaire ni agent renvoie 403", async () => {
+    const clientToken = tokenForRole("CLIENT");
     prisma.property.findUnique.mockResolvedValue({
-      id: 'prop-geo-1',
-      owner: { userId: 'owner-2' },
-      agent: { userId: 'agent-2' },
+      id: "prop-geo-1",
+      owner: { userId: "owner-2" },
+      agent: { userId: "agent-2" },
       agency: { agents: [] },
     });
 
     await request(app.getHttpServer())
-      .post('/api/v1/properties/prop-geo-1/geocode')
-      .set('Authorization', `Bearer ${clientToken}`)
+      .post("/api/v1/properties/prop-geo-1/geocode")
+      .set("Authorization", `Bearer ${clientToken}`)
       .expect(403);
   });
 
-  it('POST /properties/:id/status avec transition invalide renvoie 400 avec message clair', async () => {
-    const token = tokenForRole('AGENT');
-    prisma.property.findUnique.mockResolvedValue({ id: 'prop-3', status: 'DRAFT' });
+  it("POST /properties/:id/status avec transition invalide renvoie 400 avec message clair", async () => {
+    const token = tokenForRole("AGENT");
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-3",
+      status: "DRAFT",
+    });
 
     const response = await request(app.getHttpServer())
-      .post('/api/v1/properties/prop-3/status')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ status: 'SOLD_RENTED', reason: 'Invalid jump' })
+      .post("/api/v1/properties/prop-3/status")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ status: "SOLD_RENTED", reason: "Invalid jump" })
       .expect(400);
 
-    expect(response.body.message).toContain('Transition from DRAFT to SOLD_RENTED is not allowed');
+    expect(response.body.message).toContain(
+      "Transition from DRAFT to SOLD_RENTED is not allowed",
+    );
   });
 
-  it('GET /properties/internal/search par un CLIENT simple renvoie 403', async () => {
-    const clientToken = tokenForRole('CLIENT');
+  it("GET /properties/internal/search par un CLIENT simple renvoie 403", async () => {
+    const clientToken = tokenForRole("CLIENT");
 
     await request(app.getHttpServer())
-      .get('/api/v1/properties/internal/search')
-      .set('Authorization', `Bearer ${clientToken}`)
+      .get("/api/v1/properties/internal/search")
+      .set("Authorization", `Bearer ${clientToken}`)
       .expect(403);
   });
 
-  it('GET /properties/internal/search par un AGENT renvoie 200 et inclut des biens non publiés', async () => {
-    const agentToken = tokenForRole('AGENT');
-    prisma.property.findMany.mockResolvedValue([{ id: 'prop-4', status: 'DRAFT' }, { id: 'prop-5', status: 'PUBLISHED' }]);
+  it("GET /properties/internal/search par un AGENT renvoie 200 et inclut des biens non publiés", async () => {
+    const agentToken = tokenForRole("AGENT");
+    prisma.property.findMany.mockResolvedValue([
+      { id: "prop-4", status: "DRAFT" },
+      { id: "prop-5", status: "PUBLISHED" },
+    ]);
     prisma.property.count.mockResolvedValue(2);
 
     const response = await request(app.getHttpServer())
-      .get('/api/v1/properties/internal/search')
-      .set('Authorization', `Bearer ${agentToken}`)
+      .get("/api/v1/properties/internal/search")
+      .set("Authorization", `Bearer ${agentToken}`)
       .expect(200);
 
-    expect(response.body.items).toEqual([{ id: 'prop-4', status: 'DRAFT' }, { id: 'prop-5', status: 'PUBLISHED' }]);
+    expect(response.body.items).toEqual([
+      { id: "prop-4", status: "DRAFT" },
+      { id: "prop-5", status: "PUBLISHED" },
+    ]);
     expect(response.body.total).toBe(2);
   });
 
-  it('GET /properties/favorites/me ne montre pas les favoris d’un autre utilisateur', async () => {
-    const user1Token = tokenForRole('CLIENT');
+  it("GET /properties/favorites/me ne montre pas les favoris d’un autre utilisateur", async () => {
+    const user1Token = tokenForRole("CLIENT");
     prisma.favorite.findMany.mockResolvedValueOnce([
-      { id: 'fav-1', userId: 'user-1', propertyId: 'prop-1', property: { id: 'prop-1', title: 'Nice place' } },
+      {
+        id: "fav-1",
+        userId: "user-1",
+        propertyId: "prop-1",
+        property: { id: "prop-1", title: "Nice place" },
+      },
     ]);
 
     const response = await request(app.getHttpServer())
-      .get('/api/v1/properties/favorites/me')
-      .set('Authorization', `Bearer ${user1Token}`)
+      .get("/api/v1/properties/favorites/me")
+      .set("Authorization", `Bearer ${user1Token}`)
       .expect(200);
 
     expect(response.body).toEqual([
-      { id: 'fav-1', userId: 'user-1', propertyId: 'prop-1', property: { id: 'prop-1', title: 'Nice place' } },
+      {
+        id: "fav-1",
+        userId: "user-1",
+        propertyId: "prop-1",
+        property: { id: "prop-1", title: "Nice place" },
+      },
     ]);
   });
 
-  it('POST /properties/:id/media crée un média pour l’agent assigné', async () => {
-    const agentToken = tokenForRole('AGENT');
+  it("POST /properties/:id/media crée un média pour l’agent assigné", async () => {
+    const agentToken = tokenForRole("AGENT");
     prisma.property.findUnique.mockResolvedValueOnce({
-      id: 'prop-5',
-      owner: { userId: 'owner-1' },
-      agent: { userId: 'agent-1' },
+      id: "prop-5",
+      owner: { userId: "owner-1" },
+      agent: { userId: "agent-1" },
       agency: null,
     });
-    prisma.propertyMedia.create.mockResolvedValueOnce({ id: 'media-1', propertyId: 'prop-5', type: 'PHOTO', url: 'https://example.com/photo.jpg' });
+    prisma.propertyMedia.create.mockResolvedValueOnce({
+      id: "media-1",
+      propertyId: "prop-5",
+      type: "PHOTO",
+      url: "https://example.com/photo.jpg",
+    });
 
     const response = await request(app.getHttpServer())
-      .post('/api/v1/properties/prop-5/media')
-      .set('Authorization', `Bearer ${agentToken}`)
-      .send({ type: 'PHOTO', url: 'https://example.com/photo.jpg' })
+      .post("/api/v1/properties/prop-5/media")
+      .set("Authorization", `Bearer ${agentToken}`)
+      .send({ type: "PHOTO", url: "https://example.com/photo.jpg" })
       .expect(201);
 
-    expect(response.body).toEqual({ id: 'media-1', propertyId: 'prop-5', type: 'PHOTO', url: 'https://example.com/photo.jpg' });
+    expect(response.body).toEqual({
+      id: "media-1",
+      propertyId: "prop-5",
+      type: "PHOTO",
+      url: "https://example.com/photo.jpg",
+    });
   });
 
-  it('GET /properties/:id/documents autorise un MODERATOR', async () => {
-    const moderatorToken = tokenForRole('MODERATOR');
+  it("GET /properties/:id/documents autorise un MODERATOR", async () => {
+    const moderatorToken = tokenForRole("MODERATOR");
     prisma.property.findUnique.mockResolvedValueOnce({
-      id: 'prop-6',
-      owner: { userId: 'owner-1' },
-      agent: { userId: 'agent-1' },
+      id: "prop-6",
+      owner: { userId: "owner-1" },
+      agent: { userId: "agent-1" },
       agency: null,
     });
     prisma.propertyDocument.findMany.mockResolvedValueOnce([
-      { id: 'doc-1', propertyId: 'prop-6', type: 'TITLE', url: 'https://example.com/title.pdf', isPrivate: true },
+      {
+        id: "doc-1",
+        propertyId: "prop-6",
+        type: "TITLE",
+        url: "https://example.com/title.pdf",
+        isPrivate: true,
+      },
     ]);
 
     const response = await request(app.getHttpServer())
-      .get('/api/v1/properties/prop-6/documents')
-      .set('Authorization', `Bearer ${moderatorToken}`)
+      .get("/api/v1/properties/prop-6/documents")
+      .set("Authorization", `Bearer ${moderatorToken}`)
       .expect(200);
 
     expect(response.body).toEqual([
-      { id: 'doc-1', propertyId: 'prop-6', type: 'TITLE', url: 'https://example.com/title.pdf', isPrivate: true },
+      {
+        id: "doc-1",
+        propertyId: "prop-6",
+        type: "TITLE",
+        url: "https://example.com/title.pdf",
+        isPrivate: true,
+      },
     ]);
   });
 
-  it('POST /properties/:id/documents crée un document privé pour le propriétaire', async () => {
-    const ownerToken = tokenForRole('OWNER');
+  it("POST /properties/:id/documents crée un document privé pour le propriétaire", async () => {
+    const ownerToken = tokenForRole("OWNER");
     prisma.property.findUnique.mockResolvedValueOnce({
-      id: 'prop-7',
-      owner: { userId: 'owner-1' },
-      agent: { userId: 'agent-1' },
+      id: "prop-7",
+      owner: { userId: "owner-1" },
+      agent: { userId: "agent-1" },
       agency: null,
     });
-    prisma.propertyDocument.create.mockResolvedValueOnce({ id: 'doc-2', propertyId: 'prop-7', type: 'CONTRACT', url: 'https://example.com/contract.pdf', isPrivate: true });
+    prisma.propertyDocument.create.mockResolvedValueOnce({
+      id: "doc-2",
+      propertyId: "prop-7",
+      type: "CONTRACT",
+      url: "https://example.com/contract.pdf",
+      isPrivate: true,
+    });
 
     const response = await request(app.getHttpServer())
-      .post('/api/v1/properties/prop-7/documents')
-      .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ type: 'CONTRACT', url: 'https://example.com/contract.pdf' })
+      .post("/api/v1/properties/prop-7/documents")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ type: "CONTRACT", url: "https://example.com/contract.pdf" })
       .expect(201);
 
-    expect(response.body).toEqual({ id: 'doc-2', propertyId: 'prop-7', type: 'CONTRACT', url: 'https://example.com/contract.pdf', isPrivate: true });
+    expect(response.body).toEqual({
+      id: "doc-2",
+      propertyId: "prop-7",
+      type: "CONTRACT",
+      url: "https://example.com/contract.pdf",
+      isPrivate: true,
+    });
   });
 });

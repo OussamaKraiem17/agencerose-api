@@ -5,19 +5,31 @@ import {
   HttpStatus,
   Post,
   Req,
-  UseGuards,
+  Res,
+  UnauthorizedException,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ConfigService } from '@nestjs/config';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import type { Request, Response } from 'express';
+import { RATE_LIMITS } from '../../config/rate-limit';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RegisterDto } from './dto/register.dto';
-import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import {
+  getRefreshCookieOptions,
+  readRefreshTokenCookie,
+  REFRESH_TOKEN_COOKIE,
+} from './refresh-cookie';
 
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly config: ConfigService,
+  ) {}
 
   private getRequestMetadata(req: any) {
     return {
@@ -27,32 +39,96 @@ export class AuthController {
     };
   }
 
+  private getRefreshToken(req: Request, dto: RefreshTokenDto) {
+    const token =
+      readRefreshTokenCookie(req.headers.cookie) ?? dto.refreshToken;
+
+    if (!token) {
+      throw new UnauthorizedException('Refresh token is required');
+    }
+
+    return token;
+  }
+
+  private setRefreshCookie(res: Response, refreshToken: string) {
+    res.cookie(
+      REFRESH_TOKEN_COOKIE,
+      refreshToken,
+      getRefreshCookieOptions(this.config),
+    );
+  }
+
+  private clearRefreshCookie(res: Response) {
+    const { maxAge: _maxAge, ...options } = getRefreshCookieOptions(this.config);
+    res.clearCookie(REFRESH_TOKEN_COOKIE, options);
+  }
+
+  private authResponse(tokens: { accessToken: string; refreshToken: string }) {
+    if (this.config.get<string>('AUTH_LEGACY_REFRESH_BODY') === 'true') {
+      return tokens;
+    }
+
+    return { accessToken: tokens.accessToken };
+  }
+
   @Post('register')
+  @Throttle({ default: RATE_LIMITS.auth })
   @ApiOperation({ summary: 'Register a new user' })
   async register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
   @Post('login')
+  @Throttle({ default: RATE_LIMITS.auth })
   @ApiOperation({ summary: 'Login and receive access and refresh tokens' })
   @HttpCode(HttpStatus.OK)
-  async login(@Req() req: any, @Body() dto: LoginDto) {
-    return this.authService.login(dto, this.getRequestMetadata(req));
+  async login(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: LoginDto,
+  ) {
+    const tokens = await this.authService.login(
+      dto,
+      this.getRequestMetadata(req),
+    );
+    this.setRefreshCookie(res, tokens.refreshToken);
+    return this.authResponse(tokens);
   }
 
   @Post('refresh')
+  @Throttle({ default: RATE_LIMITS.auth })
   @ApiOperation({ summary: 'Refresh JWT tokens using a refresh token' })
   @HttpCode(HttpStatus.OK)
-  async refresh(@Req() req: any, @Body() dto: RefreshTokenDto) {
-    return this.authService.refresh(dto.refreshToken, this.getRequestMetadata(req));
+  async refresh(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: RefreshTokenDto,
+  ) {
+    try {
+      const tokens = await this.authService.refresh(
+        this.getRefreshToken(req, dto),
+        this.getRequestMetadata(req),
+      );
+      this.setRefreshCookie(res, tokens.refreshToken);
+      return this.authResponse(tokens);
+    } catch (error) {
+      this.clearRefreshCookie(res);
+      throw error;
+    }
   }
 
   @Post('logout')
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Logout the current user by revoking the refresh token' })
   @HttpCode(HttpStatus.OK)
-  async logout(@Body() dto: RefreshTokenDto) {
-    await this.authService.logout(dto.refreshToken);
+  async logout(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() dto: RefreshTokenDto,
+  ) {
+    try {
+      await this.authService.logout(this.getRefreshToken(req, dto));
+    } finally {
+      this.clearRefreshCookie(res);
+    }
   }
 }

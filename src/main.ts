@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { getTrustedProxyCidrs } from './config/trusted-proxy';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -33,7 +34,12 @@ async function bootstrap() {
       .map((origin) => origin.trim().replace(/\/$/, '')),
   );
 
-  app.getHttpAdapter().getInstance().set('trust proxy', 1);
+  const trustedProxyCidrs = getTrustedProxyCidrs(
+    config.get<string>('TRUSTED_PROXY_CIDRS'),
+  );
+  if (trustedProxyCidrs) {
+    app.getHttpAdapter().getInstance().set('trust proxy', trustedProxyCidrs);
+  }
 
   app.use(helmet());
   app.enableCors({
@@ -48,6 +54,7 @@ async function bootstrap() {
     },
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Authorization', 'Content-Type', 'Accept'],
+    credentials: true,
     maxAge: 86400,
     optionsSuccessStatus: 204,
   });

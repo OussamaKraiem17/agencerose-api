@@ -18,7 +18,10 @@ import { OptionalJwtAuthGuard } from "../auth/guards/optional-jwt-auth.guard";
 import { PropertiesService } from "./properties.service";
 import { ChangeStatusDto } from "./dto/change-status.dto";
 import { CreatePropertyDto } from "./dto/create-property.dto";
-import { SearchPropertyDto } from "./dto/search-property.dto";
+import {
+  SearchPropertyDto,
+  SearchPublicPropertyDto,
+} from "./dto/search-property.dto";
 import { UpdatePropertyDto } from "./dto/update-property.dto";
 
 @ApiTags("properties")
@@ -28,7 +31,7 @@ export class PropertiesController {
 
   @Get()
   @ApiOperation({ summary: "Search public properties" })
-  searchPublic(@Query() dto: SearchPropertyDto) {
+  searchPublic(@Query() dto: SearchPublicPropertyDto) {
     return this.propertiesService.searchPublic(dto);
   }
 

@@ -26,6 +26,10 @@ export class DocumentsController {
   @ApiResponse({ status: 200, description: 'Documents retrieved' })
   async findAll(@Param('propertyId') propertyId: string, @Request() req: any) {
     const userId = req.user?.userId ?? req.user?.sub;
-    return this.documentsService.findAll(propertyId, userId, req.user.roles || []);
+    const roles = [
+      ...(Array.isArray(req.user?.roles) ? req.user.roles : []),
+      req.user?.internalRole,
+    ].filter((role): role is string => typeof role === 'string');
+    return this.documentsService.findAll(propertyId, userId, roles);
   }
 }

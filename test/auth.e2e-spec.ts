@@ -26,6 +26,21 @@ describe('AuthController (e2e)', () => {
     ...overrides,
   });
 
+  const getRefreshCookie = (response: request.Response) => {
+    const setCookie = response.headers['set-cookie'] as unknown as string[] | undefined;
+    const serialized = setCookie?.find((cookie) =>
+      cookie.startsWith('agence_rose_refresh='),
+    );
+    if (!serialized) throw new Error('Refresh cookie was not set');
+
+    const pair = serialized.split(';')[0];
+    return {
+      pair,
+      token: decodeURIComponent(pair.slice(pair.indexOf('=') + 1)),
+      serialized,
+    };
+  };
+
   beforeAll(async () => {
     prisma = {
       user: {
@@ -125,7 +140,7 @@ describe('AuthController (e2e)', () => {
       .expect(400);
   });
 
-  it('POST /auth/login avec bons identifiants renvoie accessToken et refreshToken', async () => {
+  it('POST /auth/login renvoie l access token et pose un cookie HttpOnly', async () => {
     const hash = await argon2.hash('Password123');
     prisma.user.findUnique.mockResolvedValue(activeUser({ passwordHash: hash }));
     prisma.session.create.mockResolvedValue({ id: 's-1' });
@@ -138,16 +153,15 @@ describe('AuthController (e2e)', () => {
       .expect(200);
 
     expect(response.body).toHaveProperty('accessToken');
-    expect(response.body).toHaveProperty('refreshToken');
+    expect(response.body).not.toHaveProperty('refreshToken');
     expect(() =>
       jwt.verify(response.body.accessToken, accessSecret),
     ).not.toThrow();
-    expect(() =>
-      jwt.verify(response.body.refreshToken, refreshSecret),
-    ).not.toThrow();
-    expect(() =>
-      jwt.verify(response.body.refreshToken, accessSecret),
-    ).toThrow();
+    const refreshCookie = getRefreshCookie(response);
+    expect(refreshCookie.serialized).toContain('HttpOnly');
+    expect(refreshCookie.serialized).toContain('SameSite=Lax');
+    expect(refreshCookie.serialized).toContain('Path=/api/v1/auth');
+    expect(() => jwt.verify(refreshCookie.token, refreshSecret)).not.toThrow();
     expect(prisma.session.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         refreshToken: expect.not.stringMatching(/^eyJ/),
@@ -168,7 +182,7 @@ describe('AuthController (e2e)', () => {
   });
 
   it('POST /auth/logout sans token renvoie 401', async () => {
-    await request(app.getHttpServer()).post('/api/v1/auth/logout').send({ refreshToken: 'token' }).expect(401);
+    await request(app.getHttpServer()).post('/api/v1/auth/logout').send({}).expect(401);
   });
 
   it('POST /auth/logout avec token valide renvoie 200', async () => {
@@ -180,9 +194,8 @@ describe('AuthController (e2e)', () => {
       .send({ email: 'alice@example.com', password: 'Password123' })
       .expect(200);
 
-    const accessToken = loginResponse.body.accessToken;
-    const refreshToken = loginResponse.body.refreshToken;
-    const refreshTokenHash = await argon2.hash(refreshToken);
+    const refreshCookie = getRefreshCookie(loginResponse);
+    const refreshTokenHash = await argon2.hash(refreshCookie.token);
 
     prisma.session.findMany.mockResolvedValue([
       { id: 's-1', userId: 'u-1', refreshToken: refreshTokenHash, revokedAt: null },
@@ -190,9 +203,10 @@ describe('AuthController (e2e)', () => {
 
     await request(app.getHttpServer())
       .post('/api/v1/auth/logout')
-      .set('Authorization', `Bearer ${accessToken}`)
-      .send({ refreshToken })
-      .expect(200);
+      .set('Cookie', refreshCookie.pair)
+      .send({})
+      .expect(200)
+      .expect('set-cookie', /agence_rose_refresh=;/);
   });
 
   it('POST /auth/refresh preserves current role claims', async () => {
@@ -216,12 +230,12 @@ describe('AuthController (e2e)', () => {
       .send({ email: 'alice@example.com', password: 'Password123' })
       .expect(200);
 
-    const refreshToken = loginResponse.body.refreshToken;
+    const refreshCookie = getRefreshCookie(loginResponse);
     prisma.session.findMany.mockResolvedValue([
       {
         id: 'session-1',
         userId: 'u-1',
-        refreshToken: await argon2.hash(refreshToken),
+        refreshToken: await argon2.hash(refreshCookie.token),
         revokedAt: null,
       },
     ]);
@@ -229,7 +243,8 @@ describe('AuthController (e2e)', () => {
 
     const refreshResponse = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken })
+      .set('Cookie', refreshCookie.pair)
+      .send({})
       .expect(200);
 
     const claims = jwt.decode(refreshResponse.body.accessToken) as jwt.JwtPayload;
@@ -237,6 +252,58 @@ describe('AuthController (e2e)', () => {
     expect(claims.roles).toEqual(['OWNER', 'AGENT']);
     expect(claims.internalRole).toBeNull();
     expect(claims.type).toBe('access');
+    expect(refreshResponse.body).not.toHaveProperty('refreshToken');
+    expect(getRefreshCookie(refreshResponse).token).not.toBe(refreshCookie.token);
+  });
+
+  it('POST /auth/refresh refuse une requete sans cookie ni corps legacy', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .send({})
+      .expect(401)
+      .expect('set-cookie', /agence_rose_refresh=;/);
+  });
+
+  it('accepte encore temporairement le refresh token dans le corps JSON', async () => {
+    const legacyToken = jwt.sign(
+      { sub: 'u-1', type: 'refresh', jti: 'legacy-token' },
+      refreshSecret,
+      { expiresIn: '7d' },
+    );
+    prisma.session.findMany.mockResolvedValue([
+      {
+        id: 'legacy-session',
+        userId: 'u-1',
+        refreshToken: await argon2.hash(legacyToken),
+        revokedAt: null,
+      },
+    ]);
+    prisma.session.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique.mockResolvedValue(activeUser());
+
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .send({ refreshToken: legacyToken })
+      .expect(200);
+
+    expect(response.body).not.toHaveProperty('refreshToken');
+    expect(getRefreshCookie(response).token).toBeTruthy();
+  });
+
+  it('refuse un access token des que le compte est suspendu', async () => {
+    prisma.user.findUnique.mockResolvedValue(
+      activeUser({ status: 'SUSPENDED', deletedAt: null }),
+    );
+    const accessToken = jwt.sign(
+      { sub: 'u-1', type: 'access', roles: ['CLIENT'] },
+      accessSecret,
+      { expiresIn: '15m' },
+    );
+
+    await request(app.getHttpServer())
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(401);
   });
 
   it('POST /auth/refresh revokes every active session when a token is reused', async () => {

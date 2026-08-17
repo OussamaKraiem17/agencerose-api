@@ -148,6 +148,13 @@ describe("UsersController (e2e)", () => {
   it("POST /users/:id/roles lets an ADMIN approve an agent request", async () => {
     prisma.user.findUnique
       .mockResolvedValueOnce({
+        id: "admin-1",
+        status: "ACTIVE",
+        deletedAt: null,
+        internalRole: "ADMIN",
+        roles: [],
+      })
+      .mockResolvedValueOnce({
         id: "u-1",
         ownerProfile: null,
         agentProfile: { id: "agent-1", verificationStatus: "PENDING" },

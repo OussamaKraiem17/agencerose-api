@@ -1287,8 +1287,10 @@ export class CrmService {
     dto: ListInternalCrmFollowUpsDto,
   ) {
     const where: Prisma.InternalCrmFollowUpWhereInput = {
-      client: { archivedAt: null },
-      ...(!access.canViewAll ? { createdById: access.userId } : {}),
+      client: {
+        archivedAt: null,
+        ...(!access.canViewAll ? { createdById: access.userId } : {}),
+      },
       ...(dto.clientId ? { clientId: dto.clientId } : {}),
       ...(dto.type ? { type: dto.type } : {}),
       ...(dto.status ? { status: dto.status } : {}),
@@ -1340,7 +1342,10 @@ export class CrmService {
     const followUp = await this.prisma.internalCrmFollowUp.findFirst({
       where: {
         id,
-        ...(!access.canViewAll ? { createdById: access.userId } : {}),
+        client: {
+          archivedAt: null,
+          ...(!access.canViewAll ? { createdById: access.userId } : {}),
+        },
       },
     });
     if (!followUp) throw new NotFoundException("Follow-up not found");
@@ -1382,7 +1387,10 @@ export class CrmService {
     const result = await this.prisma.internalCrmFollowUp.deleteMany({
       where: {
         id,
-        ...(!access.canViewAll ? { createdById: access.userId } : {}),
+        client: {
+          archivedAt: null,
+          ...(!access.canViewAll ? { createdById: access.userId } : {}),
+        },
       },
     });
     if (!result.count) throw new NotFoundException("Follow-up not found");

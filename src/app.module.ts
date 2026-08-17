@@ -1,7 +1,7 @@
 import { Module } from "@nestjs/common";
-import { APP_INTERCEPTOR } from "@nestjs/core";
+import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
-import { ThrottlerModule } from "@nestjs/throttler";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { PrismaModule } from "./prisma/prisma.module";
 import { AppController } from "./app.controller";
 import { AppService } from "./app.service";
@@ -23,11 +23,12 @@ import { DiscoveryModule } from "./modules/discovery/discovery.module";
 import { MessagesModule } from "./modules/messages/messages.module";
 import { validateEnvironment } from "./config/environment.validation";
 import { AuditLogInterceptor } from "./common/interceptors/audit-log.interceptor";
+import { RATE_LIMITS } from "./config/rate-limit";
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
-    ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
+    ThrottlerModule.forRoot([{ name: "default", ...RATE_LIMITS.global }]),
     PrismaModule,
 
     // Modules metier - un module par domaine du cahier des charges
@@ -50,6 +51,7 @@ import { AuditLogInterceptor } from "./common/interceptors/audit-log.interceptor
   controllers: [AppController],
   providers: [
     AppService,
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditLogInterceptor },
   ],
 })

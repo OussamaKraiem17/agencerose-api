@@ -9,6 +9,7 @@ import {
   ExternalRole,
   InternalRole,
   PartnershipStatus,
+  Prisma,
   PropertyStatus,
   PropertyType,
   TransactionType,
@@ -24,6 +25,10 @@ import {
   PropertyWithAccess,
   withoutAccessRelations,
 } from "./property-access";
+import {
+  SearchPropertyDto,
+  SearchPublicPropertyDto,
+} from "./dto/search-property.dto";
 
 const SENSITIVE_ADDRESS_FIELDS = [
   "province",
@@ -76,6 +81,16 @@ const TRANSITIONS: Record<PropertyStatus, PropertyStatus[]> = {
 };
 
 const SEARCH_CLUSTER_THRESHOLD = 200;
+const EARTH_RADIUS_KM = 6371;
+
+type PropertySearchCriteria = SearchPublicPropertyDto & {
+  status?: PropertyStatus;
+};
+
+type GeoCoordinates = {
+  latitude: number | null;
+  longitude: number | null;
+};
 
 @Injectable()
 export class PropertiesService {
@@ -295,19 +310,22 @@ export class PropertiesService {
   }
 
   private isInternalSearchAuthorized(requesterRoles: string[]) {
-    const allowedRoles = [
+    const allowedRoles: string[] = [
       ExternalRole.AGENT,
       InternalRole.ADMIN,
       InternalRole.SUPER_ADMIN,
     ];
     return (
       Array.isArray(requesterRoles) &&
-      requesterRoles.some((role) => allowedRoles.includes(role as any))
+      requesterRoles.some((role) => allowedRoles.includes(role))
     );
   }
 
-  private buildSearchWhere(dto: any) {
-    const filters: any[] = [];
+  private buildSearchWhere(
+    dto: PropertySearchCriteria,
+    includeStatus = true,
+  ): Prisma.PropertyWhereInput {
+    const filters: Prisma.PropertyWhereInput[] = [];
 
     if (dto.type) filters.push({ type: dto.type });
     if (dto.transactionType)
@@ -327,13 +345,7 @@ export class PropertiesService {
     if (dto.isVerified !== undefined)
       filters.push({ isVerified: dto.isVerified });
 
-    const hasBounds =
-      dto.boundsNorth !== undefined &&
-      dto.boundsSouth !== undefined &&
-      dto.boundsEast !== undefined &&
-      dto.boundsWest !== undefined;
-
-    if (hasBounds) {
+    if (this.hasBounds(dto)) {
       const minLatitude = Math.min(dto.boundsNorth, dto.boundsSouth);
       const maxLatitude = Math.max(dto.boundsNorth, dto.boundsSouth);
       const minLongitude = Math.min(dto.boundsEast, dto.boundsWest);
@@ -345,26 +357,21 @@ export class PropertiesService {
       });
     }
 
-    if (
-      dto.latitude !== undefined &&
-      dto.longitude !== undefined &&
-      dto.radiusKm !== undefined
-    ) {
-      filters.push({
-        latitude: { not: null },
-        longitude: { not: null },
-      });
+    if (this.hasRadius(dto)) {
+      filters.push(
+        this.buildRadiusBoundsWhere(dto.latitude, dto.longitude, dto.radiusKm),
+      );
     }
 
     if (dto.minPrice !== undefined || dto.maxPrice !== undefined) {
-      const priceFilter: any = {};
+      const priceFilter: Prisma.DecimalFilter = {};
       if (dto.minPrice !== undefined) priceFilter.gte = dto.minPrice;
       if (dto.maxPrice !== undefined) priceFilter.lte = dto.maxPrice;
       filters.push({ price: priceFilter });
     }
 
     if (dto.minSurfaceArea !== undefined || dto.maxSurfaceArea !== undefined) {
-      const surfaceFilter: any = {};
+      const surfaceFilter: Prisma.DecimalNullableFilter = {};
       if (dto.minSurfaceArea !== undefined)
         surfaceFilter.gte = dto.minSurfaceArea;
       if (dto.maxSurfaceArea !== undefined)
@@ -392,29 +399,46 @@ export class PropertiesService {
       });
     }
 
-    if (dto.status) {
+    if (includeStatus && dto.status) {
       filters.push({ status: dto.status });
     }
 
     return filters.length ? { AND: filters } : {};
   }
 
-  private buildOrderBy(dto: any) {
+  private buildOrderBy(
+    dto: SearchPublicPropertyDto,
+  ): Prisma.PropertyOrderByWithRelationInput[] {
     const sortBy = dto.sortBy || "createdAt";
     const sortOrder = dto.sortOrder || "desc";
-    return { [sortBy]: sortOrder };
+    const primary: Prisma.PropertyOrderByWithRelationInput =
+      sortBy === "price"
+        ? { price: sortOrder }
+        : sortBy === "surfaceArea"
+          ? { surfaceArea: sortOrder }
+          : { createdAt: sortOrder };
+
+    return [primary, { id: "asc" }];
   }
 
-  async searchPublic(dto: any) {
+  async searchPublic(
+    dto: SearchPublicPropertyDto & { status?: PropertyStatus },
+  ) {
     const page = dto.page ?? 1;
     const limit = dto.limit ?? 20;
+    const boundsValues = [
+      dto.boundsNorth,
+      dto.boundsSouth,
+      dto.boundsEast,
+      dto.boundsWest,
+    ];
+    const radiusValues = [dto.latitude, dto.longitude, dto.radiusKm];
     const hasPartialBounds =
-      [dto.boundsNorth, dto.boundsSouth, dto.boundsEast, dto.boundsWest].some(
-        (value) => value !== undefined,
-      ) &&
-      [dto.boundsNorth, dto.boundsSouth, dto.boundsEast, dto.boundsWest].some(
-        (value) => value === undefined,
-      );
+      boundsValues.some((value) => value !== undefined) &&
+      boundsValues.some((value) => value === undefined);
+    const hasPartialRadius =
+      radiusValues.some((value) => value !== undefined) &&
+      radiusValues.some((value) => value === undefined);
 
     if (hasPartialBounds) {
       throw new BadRequestException(
@@ -422,16 +446,15 @@ export class PropertiesService {
       );
     }
 
-    const hasBounds =
-      dto.boundsNorth !== undefined &&
-      dto.boundsSouth !== undefined &&
-      dto.boundsEast !== undefined &&
-      dto.boundsWest !== undefined;
+    if (hasPartialRadius) {
+      throw new BadRequestException(
+        "A radius search requires latitude, longitude and radiusKm together",
+      );
+    }
 
-    const hasRadius =
-      dto.latitude !== undefined &&
-      dto.longitude !== undefined &&
-      dto.radiusKm !== undefined;
+    const hasBounds = this.hasBounds(dto);
+
+    const hasRadius = this.hasRadius(dto);
 
     if (hasBounds && hasRadius) {
       throw new BadRequestException(
@@ -439,25 +462,20 @@ export class PropertiesService {
       );
     }
 
-    const geoPredicate = hasRadius
-      ? this.buildGeoFilter(dto.latitude, dto.longitude, dto.radiusKm)
-      : null;
-    const boundsPredicate = hasBounds
-      ? this.buildBoundsFilter(
-          dto.boundsNorth,
-          dto.boundsSouth,
-          dto.boundsEast,
-          dto.boundsWest,
-        )
-      : null;
+    const where: Prisma.PropertyWhereInput = {
+      ...this.buildSearchWhere(dto, false),
+      status: PropertyStatus.PUBLISHED,
+    };
+    const orderBy = this.buildOrderBy(dto);
 
-    const where: any = this.buildSearchWhere(dto);
-    where.status = PropertyStatus.PUBLISHED;
+    if (hasRadius) {
+      return this.searchPublicByRadius(dto, where, orderBy, page, limit);
+    }
 
     const [items, total] = await Promise.all([
       this.prisma.property.findMany({
         where,
-        orderBy: this.buildOrderBy(dto),
+        orderBy,
         skip: (page - 1) * limit,
         take: limit,
         include: propertyPublicInclude,
@@ -465,25 +483,145 @@ export class PropertiesService {
       this.prisma.property.count({ where }),
     ]);
 
-    const filteredItems = items.filter((item: any) => {
-      if (geoPredicate && !geoPredicate(item)) {
-        return false;
-      }
-
-      if (boundsPredicate && !boundsPredicate(item)) {
-        return false;
-      }
-
-      return true;
-    });
-    const clustered = filteredItems.length > SEARCH_CLUSTER_THRESHOLD;
-
     return {
-      items: filteredItems,
-      total: geoPredicate ? filteredItems.length : total,
+      items,
+      total,
       page,
       limit,
-      clustered,
+      clustered: total > SEARCH_CLUSTER_THRESHOLD,
+    };
+  }
+
+  private hasRadius(
+    dto: Pick<SearchPublicPropertyDto, "latitude" | "longitude" | "radiusKm">,
+  ): dto is typeof dto & {
+    latitude: number;
+    longitude: number;
+    radiusKm: number;
+  } {
+    return (
+      dto.latitude !== undefined &&
+      dto.longitude !== undefined &&
+      dto.radiusKm !== undefined
+    );
+  }
+
+  private hasBounds(
+    dto: Pick<
+      SearchPublicPropertyDto,
+      "boundsNorth" | "boundsSouth" | "boundsEast" | "boundsWest"
+    >,
+  ): dto is typeof dto & {
+    boundsNorth: number;
+    boundsSouth: number;
+    boundsEast: number;
+    boundsWest: number;
+  } {
+    return (
+      dto.boundsNorth !== undefined &&
+      dto.boundsSouth !== undefined &&
+      dto.boundsEast !== undefined &&
+      dto.boundsWest !== undefined
+    );
+  }
+
+  private async searchPublicByRadius(
+    dto: SearchPublicPropertyDto & {
+      latitude: number;
+      longitude: number;
+      radiusKm: number;
+    },
+    where: Prisma.PropertyWhereInput,
+    orderBy: Prisma.PropertyOrderByWithRelationInput[],
+    page: number,
+    limit: number,
+  ) {
+    const candidates = await this.prisma.property.findMany({
+      where,
+      orderBy,
+      select: { id: true, latitude: true, longitude: true },
+    });
+    const isWithinRadius = this.buildGeoFilter(
+      dto.latitude,
+      dto.longitude,
+      dto.radiusKm,
+    );
+    const matchingIds = candidates
+      .filter(isWithinRadius)
+      .map((property) => property.id);
+    const total = matchingIds.length;
+    const pageIds = matchingIds.slice((page - 1) * limit, page * limit);
+
+    if (pageIds.length === 0) {
+      return {
+        items: [],
+        total,
+        page,
+        limit,
+        clustered: total > SEARCH_CLUSTER_THRESHOLD,
+      };
+    }
+
+    const pageItems = await this.prisma.property.findMany({
+      where: { id: { in: pageIds } },
+      include: propertyPublicInclude,
+    });
+    const itemsById = new Map(
+      pageItems.map((property) => [property.id, property]),
+    );
+    const items = pageIds.flatMap((id) => {
+      const property = itemsById.get(id);
+      return property ? [property] : [];
+    });
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      clustered: total > SEARCH_CLUSTER_THRESHOLD,
+    };
+  }
+
+  private buildRadiusBoundsWhere(
+    latitude: number,
+    longitude: number,
+    radiusKm: number,
+  ): Prisma.PropertyWhereInput {
+    const latitudeDelta = (radiusKm / EARTH_RADIUS_KM) * (180 / Math.PI);
+    const latitudeRadians = (latitude * Math.PI) / 180;
+    const cosine = Math.abs(Math.cos(latitudeRadians));
+    const longitudeDelta =
+      cosine < 1e-12 ? 180 : Math.min(180, latitudeDelta / cosine);
+    const minLongitude = longitude - longitudeDelta;
+    const maxLongitude = longitude + longitudeDelta;
+    const longitudeFilter: Prisma.PropertyWhereInput =
+      minLongitude < -180
+        ? {
+            OR: [
+              { longitude: { gte: minLongitude + 360 } },
+              { longitude: { lte: maxLongitude } },
+            ],
+          }
+        : maxLongitude > 180
+          ? {
+              OR: [
+                { longitude: { gte: minLongitude } },
+                { longitude: { lte: maxLongitude - 360 } },
+              ],
+            }
+          : { longitude: { gte: minLongitude, lte: maxLongitude } };
+
+    return {
+      AND: [
+        {
+          latitude: {
+            gte: Math.max(-90, latitude - latitudeDelta),
+            lte: Math.min(90, latitude + latitudeDelta),
+          },
+        },
+        longitudeFilter,
+      ],
     };
   }
 
@@ -495,9 +633,7 @@ export class PropertiesService {
     const lat = Number(latitude);
     const lon = Number(longitude);
     const radius = Number(radiusKm);
-    const earthRadiusKm = 6371;
-
-    return (property: any) => {
+    return (property: GeoCoordinates) => {
       if (property.latitude == null || property.longitude == null) {
         return false;
       }
@@ -515,36 +651,11 @@ export class PropertiesService {
           Math.cos(lat2);
       const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
-      return earthRadiusKm * c <= radius;
+      return EARTH_RADIUS_KM * c <= radius;
     };
   }
 
-  private buildBoundsFilter(
-    north: number,
-    south: number,
-    east: number,
-    west: number,
-  ) {
-    const minLatitude = Math.min(Number(north), Number(south));
-    const maxLatitude = Math.max(Number(north), Number(south));
-    const minLongitude = Math.min(Number(east), Number(west));
-    const maxLongitude = Math.max(Number(east), Number(west));
-
-    return (property: any) => {
-      if (property.latitude == null || property.longitude == null) {
-        return false;
-      }
-
-      return (
-        property.latitude >= minLatitude &&
-        property.latitude <= maxLatitude &&
-        property.longitude >= minLongitude &&
-        property.longitude <= maxLongitude
-      );
-    };
-  }
-
-  async searchInternal(dto: any, requesterRoles: string[]) {
+  async searchInternal(dto: SearchPropertyDto, requesterRoles: string[]) {
     if (!this.isInternalSearchAuthorized(requesterRoles)) {
       throw new ForbiddenException(
         "Requester is not authorized to perform internal property search",

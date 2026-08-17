@@ -72,6 +72,13 @@ describe('ExchangeRateController (e2e)', () => {
       type: 'access',
     };
     const token = jwt.sign(payload, accessSecret, { expiresIn: '15m' });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'u-1',
+      status: 'ACTIVE',
+      deletedAt: null,
+      internalRole: null,
+      roles: [{ role: 'OWNER' }],
+    });
 
     await request(app.getHttpServer())
       .post('/api/v1/exchange-rates')

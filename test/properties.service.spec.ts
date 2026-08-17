@@ -47,19 +47,22 @@ describe("PropertiesService", () => {
       },
       user: {
         findUnique: jest.fn(),
+        update: jest.fn(),
       },
       userRoleAssignment: {
         upsert: jest.fn(),
       },
       ownerProfile: {
         upsert: jest.fn(),
+        update: jest.fn(),
       },
       agentProfile: {
         upsert: jest.fn(),
       },
     };
-    prisma.$transaction = jest.fn(async (callback: (tx: any) => unknown) =>
-      callback(prisma),
+    prisma.$transaction = jest.fn(
+      async (input: ((tx: any) => unknown) | Promise<unknown>[]) =>
+        Array.isArray(input) ? Promise.all(input) : input(prisma),
     );
 
     service = new PropertiesService(prisma);
@@ -435,18 +438,25 @@ describe("PropertiesService", () => {
       limit: 10,
     });
 
-    expect(prisma.property.findMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        status: PropertyStatus.PUBLISHED,
-        AND: expect.arrayContaining([
-          expect.objectContaining({ commune: "Gombe" }),
-          expect.objectContaining({ price: { gte: 50000, lte: 200000 } }),
-          expect.objectContaining({ status: PropertyStatus.DRAFT }),
-        ]),
+    expect(prisma.property.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: PropertyStatus.PUBLISHED,
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              commune: { contains: "Gombe", mode: "insensitive" },
+            }),
+            expect.objectContaining({ price: { gte: 50000, lte: 200000 } }),
+          ]),
+        }),
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        skip: 10,
+        take: 10,
       }),
-      orderBy: { createdAt: "desc" },
-      skip: 10,
-      take: 10,
+    );
+    const publicWhere = prisma.property.findMany.mock.calls[0][0].where;
+    expect(publicWhere.AND).not.toContainEqual({
+      status: PropertyStatus.DRAFT,
     });
 
     expect(result.items).toEqual([
@@ -471,18 +481,22 @@ describe("PropertiesService", () => {
       limit: 5,
     });
 
-    expect(prisma.property.findMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        status: PropertyStatus.PUBLISHED,
-        AND: expect.arrayContaining([
-          expect.objectContaining({ commune: "Gombe" }),
-          expect.objectContaining({ price: { gte: 100000, lte: 150000 } }),
-        ]),
+    expect(prisma.property.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: PropertyStatus.PUBLISHED,
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              commune: { contains: "Gombe", mode: "insensitive" },
+            }),
+            expect.objectContaining({ price: { gte: 100000, lte: 150000 } }),
+          ]),
+        }),
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        skip: 0,
+        take: 5,
       }),
-      orderBy: { createdAt: "desc" },
-      skip: 0,
-      take: 5,
-    });
+    );
   });
 
   it("update skips geocoding when the address did not change", async () => {
@@ -611,6 +625,14 @@ describe("PropertiesService", () => {
       update: {},
       create: { userId: "user-owner", role: "OWNER" },
     });
+    expect(prisma.ownerProfile.update).toHaveBeenCalledWith({
+      where: { userId: "user-owner" },
+      data: { verificationStatus: "VERIFIED" },
+    });
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-owner" },
+      data: { status: "ACTIVE" },
+    });
   });
 
   it("update allows an agent who belongs to the assigned agency", async () => {
@@ -644,32 +666,41 @@ describe("PropertiesService", () => {
 
     const result = await service.searchPublic({ page: 3, limit: 5 });
 
-    expect(prisma.property.findMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({ status: PropertyStatus.PUBLISHED }),
-      orderBy: { createdAt: "desc" },
-      skip: 10,
-      take: 5,
-    });
+    expect(prisma.property.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: PropertyStatus.PUBLISHED }),
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        skip: 10,
+        take: 5,
+      }),
+    );
     expect(result.total).toBe(42);
     expect(result.page).toBe(3);
     expect(result.limit).toBe(5);
   });
 
   it("searchPublic excludes properties outside the requested geolocation radius", async () => {
-    prisma.property.findMany.mockResolvedValue([
-      {
-        id: "prop-near",
-        status: PropertyStatus.PUBLISHED,
-        latitude: -4.3224,
-        longitude: 15.307,
-      },
-      {
-        id: "prop-far",
-        status: PropertyStatus.PUBLISHED,
-        latitude: 0,
-        longitude: 0,
-      },
-    ]);
+    prisma.property.findMany
+      .mockResolvedValueOnce([
+        {
+          id: "prop-far",
+          latitude: 0,
+          longitude: 0,
+        },
+        {
+          id: "prop-near",
+          latitude: -4.3224,
+          longitude: 15.307,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: "prop-near",
+          status: PropertyStatus.PUBLISHED,
+          latitude: -4.3224,
+          longitude: 15.307,
+        },
+      ]);
 
     const result = await service.searchPublic({
       latitude: -4.3224,
@@ -682,21 +713,56 @@ describe("PropertiesService", () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0].id).toBe("prop-near");
     expect(result.total).toBe(1);
+    expect(prisma.property.findMany.mock.calls[0][0]).not.toHaveProperty(
+      "skip",
+    );
+    expect(prisma.property.findMany.mock.calls[0][0]).not.toHaveProperty(
+      "take",
+    );
+    expect(prisma.property.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: { id: { in: ["prop-near"] } },
+      }),
+    );
   });
 
-  it("searchPublic excludes properties outside the requested bounding box", async () => {
+  it("searchPublic paginates after exact radius filtering and keeps the exact total", async () => {
+    prisma.property.findMany
+      .mockResolvedValueOnce([
+        { id: "outside", latitude: 0, longitude: 0 },
+        { id: "near-1", latitude: -4.3224, longitude: 15.307 },
+        { id: "near-2", latitude: -4.323, longitude: 15.308 },
+      ])
+      .mockResolvedValueOnce([
+        { id: "near-2", latitude: -4.323, longitude: 15.308 },
+      ]);
+
+    const result = await service.searchPublic({
+      latitude: -4.3224,
+      longitude: 15.307,
+      radiusKm: 5,
+      page: 2,
+      limit: 1,
+    });
+
+    expect(result.items.map((property) => property.id)).toEqual(["near-2"]);
+    expect(result.total).toBe(2);
+    expect(result.page).toBe(2);
+    expect(result.limit).toBe(1);
+    expect(prisma.property.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ where: { id: { in: ["near-2"] } } }),
+    );
+  });
+
+  it("searchPublic applies bounding box filtering in Prisma before pagination", async () => {
     prisma.property.findMany.mockResolvedValue([
       {
         id: "prop-in",
         status: PropertyStatus.PUBLISHED,
         latitude: -4.319,
         longitude: 15.305,
-      },
-      {
-        id: "prop-out",
-        status: PropertyStatus.PUBLISHED,
-        latitude: -4.1,
-        longitude: 15.5,
       },
     ]);
     prisma.property.count.mockResolvedValue(1);
@@ -714,6 +780,20 @@ describe("PropertiesService", () => {
     expect(result.items[0].id).toBe("prop-in");
     expect(result.total).toBe(1);
     expect(result.clustered).toBe(false);
+    expect(prisma.property.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              latitude: { gte: -4.34, lte: -4.3 },
+              longitude: { gte: 15.29, lte: 15.32 },
+            }),
+          ]),
+        }),
+        skip: 0,
+        take: 20,
+      }),
+    );
   });
 
   it("searchPublic rejects a partial bounding box with 400", async () => {
@@ -742,9 +822,20 @@ describe("PropertiesService", () => {
     ).rejects.toThrow(BadRequestException);
   });
 
+  it("searchPublic rejects incomplete radius parameters with 400", async () => {
+    await expect(
+      service.searchPublic({
+        latitude: -4.3224,
+        longitude: 15.307,
+        page: 1,
+        limit: 20,
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
   it("searchPublic sets clustered true only when the number of results exceeds the threshold", async () => {
     prisma.property.findMany.mockResolvedValue(
-      Array.from({ length: 201 }, (_, index) => ({
+      Array.from({ length: 20 }, (_, index) => ({
         id: `prop-${index}`,
         status: PropertyStatus.PUBLISHED,
         latitude: -4.32,
@@ -763,7 +854,7 @@ describe("PropertiesService", () => {
     });
 
     expect(result.clustered).toBe(true);
-    expect(result.items).toHaveLength(201);
+    expect(result.items).toHaveLength(20);
   });
 
   it("searchInternal allows agent roles", async () => {
@@ -776,7 +867,7 @@ describe("PropertiesService", () => {
 
     expect(prisma.property.findMany).toHaveBeenCalledWith({
       where: expect.objectContaining({}),
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       skip: 0,
       take: 10,
     });
