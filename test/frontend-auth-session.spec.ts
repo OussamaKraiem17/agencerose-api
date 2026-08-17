@@ -1,5 +1,6 @@
 import {
   AuthSessionState,
+  restoreAuthenticatedSession,
   takeLegacyRefreshToken,
 } from '../front/src/lib/auth-session';
 
@@ -54,5 +55,25 @@ describe('frontend auth session', () => {
     await expect(session.runRefresh(failure)).rejects.toThrow('expired');
     await expect(session.runRefresh(failure)).rejects.toThrow('expired');
     expect(failure).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a restored session when loading favorites fails', async () => {
+    const currentUser = { id: 'user-1', email: 'user@example.com' };
+
+    await expect(
+      restoreAuthenticatedSession(
+        () => Promise.resolve(currentUser),
+        () => Promise.reject(new Error('favorites unavailable')),
+      ),
+    ).resolves.toEqual({ currentUser, favoriteIds: [] });
+  });
+
+  it('rejects restoration when the authenticated user cannot be loaded', async () => {
+    await expect(
+      restoreAuthenticatedSession(
+        () => Promise.reject(new Error('session expired')),
+        () => Promise.resolve(['property-1']),
+      ),
+    ).rejects.toThrow('session expired');
   });
 });
