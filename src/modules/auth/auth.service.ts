@@ -22,6 +22,15 @@ export type SessionMetadata = {
   userAgent?: string | null;
 };
 
+export const REFRESH_ROTATION_GRACE_MS = 10_000;
+
+const refreshAlreadyRotated = () =>
+  new UnauthorizedException({
+    statusCode: 401,
+    code: 'REFRESH_TOKEN_ROTATED',
+    message: 'Refresh token was already rotated',
+  });
+
 type UserWithRoles = Prisma.UserGetPayload<{
   include: { roles: true };
 }>;
@@ -214,6 +223,13 @@ export class AuthService {
     }
 
     if (currentSession.revokedAt) {
+      if (
+        Date.now() - currentSession.revokedAt.getTime() <=
+        REFRESH_ROTATION_GRACE_MS
+      ) {
+        throw refreshAlreadyRotated();
+      }
+
       await this.revokeAllSessions(decoded.sub);
       throw new UnauthorizedException('Refresh token reuse detected; all sessions were revoked');
     }
@@ -250,8 +266,7 @@ export class AuthService {
     });
 
     if (!rotated) {
-      await this.revokeAllSessions(decoded.sub);
-      throw new UnauthorizedException('Refresh token reuse detected; all sessions were revoked');
+      throw refreshAlreadyRotated();
     }
 
     const accessToken = this.accessJwtService.sign(this.buildAccessTokenPayload(user));

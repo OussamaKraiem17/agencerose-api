@@ -46,6 +46,39 @@ export function validateEnvironment(config: Record<string, unknown>) {
     }
   }
 
+  const cookieSameSite = String(
+    config.AUTH_REFRESH_COOKIE_SAME_SITE ??
+      (config.NODE_ENV === 'production' ? 'none' : 'lax'),
+  ).toLowerCase();
+  if (!['strict', 'lax', 'none'].includes(cookieSameSite)) {
+    throw new Error(
+      'AUTH_REFRESH_COOKIE_SAME_SITE must be strict, lax, or none',
+    );
+  }
+
+  const cookieSecure = String(
+    config.AUTH_REFRESH_COOKIE_SECURE ??
+      (config.NODE_ENV === 'production' || cookieSameSite === 'none'),
+  ).toLowerCase();
+  if (!['true', 'false'].includes(cookieSecure)) {
+    throw new Error('AUTH_REFRESH_COOKIE_SECURE must be true or false');
+  }
+  if (config.NODE_ENV === 'production' && cookieSecure !== 'true') {
+    throw new Error('AUTH_REFRESH_COOKIE_SECURE must be true in production');
+  }
+  if (cookieSameSite === 'none' && cookieSecure !== 'true') {
+    throw new Error(
+      'AUTH_REFRESH_COOKIE_SECURE must be true when SameSite is none',
+    );
+  }
+
+  if (config.AUTH_REFRESH_COOKIE_DOMAIN) {
+    const domain = String(config.AUTH_REFRESH_COOKIE_DOMAIN).trim();
+    if (!/^\.?[a-z0-9.-]+$/i.test(domain)) {
+      throw new Error('AUTH_REFRESH_COOKIE_DOMAIN must be a hostname');
+    }
+  }
+
   if (config.NODE_ENV === 'production') {
     const insecureSecrets = [accessSecret, refreshSecret].some((secret) =>
       secret.toLowerCase().startsWith('change-me'),

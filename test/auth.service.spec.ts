@@ -245,7 +245,7 @@ describe('AuthService', () => {
         id: 'revoked-session',
         userId: 'u-1',
         refreshToken: await argon2.hash('reused-token'),
-        revokedAt: new Date(),
+        revokedAt: new Date(Date.now() - 60_000),
       },
     ]);
 
@@ -254,6 +254,27 @@ describe('AuthService', () => {
     );
 
     expect(prisma.session.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+  });
+
+  it('does not revoke all sessions for a concurrent refresh race', async () => {
+    refreshJwtService.verify.mockReturnValue({ sub: 'u-1', type: 'refresh' });
+    prisma.session.findMany.mockResolvedValue([
+      {
+        id: 'recently-rotated-session',
+        userId: 'u-1',
+        refreshToken: await argon2.hash('recent-token'),
+        revokedAt: new Date(),
+      },
+    ]);
+
+    await expect(service.refresh('recent-token')).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'REFRESH_TOKEN_ROTATED' }),
+    });
+
+    expect(prisma.session.updateMany).not.toHaveBeenCalledWith({
       where: { userId: 'u-1', revokedAt: null },
       data: { revokedAt: expect.any(Date) },
     });

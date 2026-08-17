@@ -9,7 +9,7 @@ const ttlMetadata = (handler: (...args: never[]) => unknown) =>
   Reflect.getMetadata("THROTTLER:TTLdefault", handler);
 
 describe("Rate limiting configuration", () => {
-  it.each(["register", "login", "refresh"] as const)(
+  it.each(["register", "login"] as const)(
     "applies the strict auth policy to AuthController.%s",
     (method) => {
       const handler = AuthController.prototype[method];
@@ -18,6 +18,13 @@ describe("Rate limiting configuration", () => {
       expect(ttlMetadata(handler)).toBe(RATE_LIMITS.auth.ttl);
     },
   );
+
+  it("uses a separate session-restoration policy for AuthController.refresh", () => {
+    const handler = AuthController.prototype.refresh;
+
+    expect(limitMetadata(handler)).toBe(RATE_LIMITS.refresh.limit);
+    expect(ttlMetadata(handler)).toBe(RATE_LIMITS.refresh.ttl);
+  });
 
   it("applies the public lead policy to CrmController.createPublic", () => {
     const handler = CrmController.prototype.createPublic;

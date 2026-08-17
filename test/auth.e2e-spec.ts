@@ -5,6 +5,7 @@ import * as jwt from 'jsonwebtoken';
 import * as request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { REFRESH_TOKEN_COOKIE } from '../src/modules/auth/refresh-cookie';
 import * as argon2 from 'argon2';
 
 jest.setTimeout(30000);
@@ -264,6 +265,45 @@ describe('AuthController (e2e)', () => {
       .expect('set-cookie', /agence_rose_refresh=;/);
   });
 
+  it('POST /auth/refresh refuse une origine navigateur non autorisee', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Origin', 'https://attacker.example')
+      .send({ refreshToken: 'untrusted-origin-token' })
+      .expect(403);
+
+    expect(prisma.session.findMany).not.toHaveBeenCalled();
+  });
+
+  it('preserve le cookie lors d une course de rotation recente', async () => {
+    const recentlyRotatedToken = jwt.sign(
+      { sub: 'u-1', type: 'refresh', jti: 'recently-rotated-token' },
+      refreshSecret,
+      { expiresIn: '7d' },
+    );
+    prisma.session.findMany.mockResolvedValue([
+      {
+        id: 'recently-rotated-session',
+        userId: 'u-1',
+        refreshToken: await argon2.hash(recentlyRotatedToken),
+        revokedAt: new Date(),
+      },
+    ]);
+
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/auth/refresh')
+      .set('Cookie', `${REFRESH_TOKEN_COOKIE}=${recentlyRotatedToken}`)
+      .send({})
+      .expect(401);
+
+    expect(response.body).toMatchObject({ code: 'REFRESH_TOKEN_ROTATED' });
+    expect(response.headers['set-cookie']).toBeUndefined();
+    expect(prisma.session.updateMany).not.toHaveBeenCalledWith({
+      where: { userId: 'u-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+  });
+
   it('accepte encore temporairement le refresh token dans le corps JSON', async () => {
     const legacyToken = jwt.sign(
       { sub: 'u-1', type: 'refresh', jti: 'legacy-token' },
@@ -317,7 +357,7 @@ describe('AuthController (e2e)', () => {
         id: 'revoked-session',
         userId: 'u-1',
         refreshToken: await argon2.hash(reusedToken),
-        revokedAt: new Date(),
+        revokedAt: new Date(Date.now() - 60_000),
       },
     ]);
 

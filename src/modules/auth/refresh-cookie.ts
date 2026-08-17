@@ -3,6 +3,9 @@ import { ConfigService } from '@nestjs/config';
 
 export const REFRESH_TOKEN_COOKIE = 'agence_rose_refresh';
 
+const SAME_SITE_VALUES = ['strict', 'lax', 'none'] as const;
+type RefreshCookieSameSite = (typeof SAME_SITE_VALUES)[number];
+
 const DURATION_MULTIPLIERS: Record<string, number> = {
   ms: 1,
   s: 1_000,
@@ -26,11 +29,46 @@ export function getRefreshCookieOptions(
 ): CookieOptions {
   const apiPrefix = config.get<string>('API_PREFIX', 'api/v1')
     .replace(/^\/+|\/+$/g, '');
+  const nodeEnv = config.get<string>('NODE_ENV', 'development');
+  const configuredSameSite = config
+    .get<string>('AUTH_REFRESH_COOKIE_SAME_SITE')
+    ?.trim()
+    .toLowerCase();
+  const sameSite = (configuredSameSite ?? (
+    nodeEnv === 'production' ? 'none' : 'lax'
+  )) as RefreshCookieSameSite;
+
+  if (!SAME_SITE_VALUES.includes(sameSite)) {
+    throw new Error(
+      'AUTH_REFRESH_COOKIE_SAME_SITE must be strict, lax, or none',
+    );
+  }
+
+  const configuredSecure = config
+    .get<string>('AUTH_REFRESH_COOKIE_SECURE')
+    ?.trim()
+    .toLowerCase();
+  const secure = nodeEnv === 'production'
+    ? true
+    : configuredSecure
+      ? configuredSecure === 'true'
+      : sameSite === 'none';
+
+  if (sameSite === 'none' && !secure) {
+    throw new Error(
+      'AUTH_REFRESH_COOKIE_SECURE must be true when SameSite is none',
+    );
+  }
+
+  const domain = config
+    .get<string>('AUTH_REFRESH_COOKIE_DOMAIN')
+    ?.trim() || undefined;
 
   return {
     httpOnly: true,
-    secure: config.get<string>('NODE_ENV', 'development') === 'production',
-    sameSite: 'lax',
+    secure,
+    sameSite,
+    ...(domain ? { domain } : {}),
     path: `/${apiPrefix}/auth`,
     maxAge: durationToMilliseconds(
       config.getOrThrow<string>('JWT_REFRESH_EXPIRES_IN'),

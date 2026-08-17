@@ -60,6 +60,15 @@ describe("API rate limiting (e2e)", () => {
     expect(response.headers["retry-after"]).toBeDefined();
   });
 
+  it("does not apply the login-attempt limit to session refresh", async () => {
+    for (let attempt = 0; attempt <= RATE_LIMITS.auth.limit; attempt += 1) {
+      await request(app.getHttpServer())
+        .post("/api/v1/auth/refresh")
+        .send({})
+        .expect(401);
+    }
+  });
+
   it("enforces the stricter public lead limit independently", async () => {
     for (
       let attempt = 0;

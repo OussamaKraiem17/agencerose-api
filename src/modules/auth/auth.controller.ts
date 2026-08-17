@@ -7,24 +7,25 @@ import {
   Req,
   Res,
   UnauthorizedException,
-} from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Throttle } from '@nestjs/throttler';
-import type { Request, Response } from 'express';
-import { RATE_LIMITS } from '../../config/rate-limit';
-import { AuthService } from './auth.service';
-import { LoginDto } from './dto/login.dto';
-import { RefreshTokenDto } from './dto/refresh-token.dto';
-import { RegisterDto } from './dto/register.dto';
+  ForbiddenException,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
+import type { Request, Response } from "express";
+import { RATE_LIMITS } from "../../config/rate-limit";
+import { AuthService } from "./auth.service";
+import { LoginDto } from "./dto/login.dto";
+import { RefreshTokenDto } from "./dto/refresh-token.dto";
+import { RegisterDto } from "./dto/register.dto";
 import {
   getRefreshCookieOptions,
   readRefreshTokenCookie,
   REFRESH_TOKEN_COOKIE,
-} from './refresh-cookie';
+} from "./refresh-cookie";
 
-@ApiTags('auth')
-@Controller('auth')
+@ApiTags("auth")
+@Controller("auth")
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
@@ -35,7 +36,9 @@ export class AuthController {
     return {
       ipAddress: req.ip ?? req.socket?.remoteAddress ?? null,
       userAgent:
-        typeof req.headers?.['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+        typeof req.headers?.["user-agent"] === "string"
+          ? req.headers["user-agent"]
+          : null,
     };
   }
 
@@ -44,10 +47,40 @@ export class AuthController {
       readRefreshTokenCookie(req.headers.cookie) ?? dto.refreshToken;
 
     if (!token) {
-      throw new UnauthorizedException('Refresh token is required');
+      throw new UnauthorizedException("Refresh token is required");
     }
 
     return token;
+  }
+
+  private assertTrustedBrowserOrigin(req: Request) {
+    const origin = req.headers.origin?.replace(/\/$/, "");
+    if (!origin) return;
+
+    const allowedOrigins = [
+      this.config.get<string>("FRONTEND_URL"),
+      this.config.get<string>("ADMIN_FRONTEND_URL"),
+      ...this.config.get<string>("CORS_ORIGINS", "").split(","),
+    ]
+      .filter((value): value is string => Boolean(value?.trim()))
+      .map((value) => value.trim().replace(/\/$/, ""));
+
+    if (!allowedOrigins.includes(origin)) {
+      throw new ForbiddenException(
+        "Origin is not allowed for cookie authentication",
+      );
+    }
+  }
+
+  private shouldPreserveRefreshCookie(error: unknown) {
+    if (!(error instanceof UnauthorizedException)) return false;
+    const response = error.getResponse();
+    return (
+      typeof response === "object" &&
+      response !== null &&
+      "code" in response &&
+      response.code === "REFRESH_TOKEN_ROTATED"
+    );
   }
 
   private setRefreshCookie(res: Response, refreshToken: string) {
@@ -59,28 +92,30 @@ export class AuthController {
   }
 
   private clearRefreshCookie(res: Response) {
-    const { maxAge: _maxAge, ...options } = getRefreshCookieOptions(this.config);
+    const { maxAge: _maxAge, ...options } = getRefreshCookieOptions(
+      this.config,
+    );
     res.clearCookie(REFRESH_TOKEN_COOKIE, options);
   }
 
   private authResponse(tokens: { accessToken: string; refreshToken: string }) {
-    if (this.config.get<string>('AUTH_LEGACY_REFRESH_BODY') === 'true') {
+    if (this.config.get<string>("AUTH_LEGACY_REFRESH_BODY") === "true") {
       return tokens;
     }
 
     return { accessToken: tokens.accessToken };
   }
 
-  @Post('register')
+  @Post("register")
   @Throttle({ default: RATE_LIMITS.auth })
-  @ApiOperation({ summary: 'Register a new user' })
+  @ApiOperation({ summary: "Register a new user" })
   async register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
-  @Post('login')
+  @Post("login")
   @Throttle({ default: RATE_LIMITS.auth })
-  @ApiOperation({ summary: 'Login and receive access and refresh tokens' })
+  @ApiOperation({ summary: "Login and receive access and refresh tokens" })
   @HttpCode(HttpStatus.OK)
   async login(
     @Req() req: Request,
@@ -95,9 +130,9 @@ export class AuthController {
     return this.authResponse(tokens);
   }
 
-  @Post('refresh')
-  @Throttle({ default: RATE_LIMITS.auth })
-  @ApiOperation({ summary: 'Refresh JWT tokens using a refresh token' })
+  @Post("refresh")
+  @Throttle({ default: RATE_LIMITS.refresh })
+  @ApiOperation({ summary: "Refresh JWT tokens using a refresh token" })
   @HttpCode(HttpStatus.OK)
   async refresh(
     @Req() req: Request,
@@ -105,6 +140,7 @@ export class AuthController {
     @Body() dto: RefreshTokenDto,
   ) {
     try {
+      this.assertTrustedBrowserOrigin(req);
       const tokens = await this.authService.refresh(
         this.getRefreshToken(req, dto),
         this.getRequestMetadata(req),
@@ -112,13 +148,17 @@ export class AuthController {
       this.setRefreshCookie(res, tokens.refreshToken);
       return this.authResponse(tokens);
     } catch (error) {
-      this.clearRefreshCookie(res);
+      if (!this.shouldPreserveRefreshCookie(error)) {
+        this.clearRefreshCookie(res);
+      }
       throw error;
     }
   }
 
-  @Post('logout')
-  @ApiOperation({ summary: 'Logout the current user by revoking the refresh token' })
+  @Post("logout")
+  @ApiOperation({
+    summary: "Logout the current user by revoking the refresh token",
+  })
   @HttpCode(HttpStatus.OK)
   async logout(
     @Req() req: Request,
@@ -126,6 +166,7 @@ export class AuthController {
     @Body() dto: RefreshTokenDto,
   ) {
     try {
+      this.assertTrustedBrowserOrigin(req);
       await this.authService.logout(this.getRefreshToken(req, dto));
     } finally {
       this.clearRefreshCookie(res);

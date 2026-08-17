@@ -72,4 +72,26 @@ describe('validateEnvironment', () => {
       }),
     ).toThrow('Invalid CORS origin');
   });
+
+  it('rejects insecure cross-site refresh cookies', () => {
+    expect(() =>
+      validateEnvironment({
+        ...validConfig,
+        AUTH_REFRESH_COOKIE_SAME_SITE: 'none',
+        AUTH_REFRESH_COOKIE_SECURE: 'false',
+      }),
+    ).toThrow('AUTH_REFRESH_COOKIE_SECURE');
+  });
+
+  it('requires secure refresh cookies in production', () => {
+    expect(() =>
+      validateEnvironment({
+        ...validConfig,
+        NODE_ENV: 'production',
+        FRONTEND_URL: 'https://agenceroserdc.com',
+        AUTH_REFRESH_COOKIE_SAME_SITE: 'lax',
+        AUTH_REFRESH_COOKIE_SECURE: 'false',
+      }),
+    ).toThrow('must be true in production');
+  });
 });

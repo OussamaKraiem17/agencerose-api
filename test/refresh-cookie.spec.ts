@@ -5,12 +5,17 @@ import {
 } from '../src/modules/auth/refresh-cookie';
 
 describe('refresh cookie', () => {
-  const createConfig = (nodeEnv: string, refreshExpiry: string) =>
+  const createConfig = (
+    nodeEnv: string,
+    refreshExpiry: string,
+    overrides: Record<string, string> = {},
+  ) =>
     ({
       get: jest.fn((key: string, fallback?: string) => {
         const values: Record<string, string> = {
           API_PREFIX: 'api/v1',
           NODE_ENV: nodeEnv,
+          ...overrides,
         };
         return values[key] ?? fallback;
       }),
@@ -35,7 +40,34 @@ describe('refresh cookie', () => {
   it('uses Secure cookies in production', () => {
     const productionConfig = createConfig('production', '15m');
 
-    expect(getRefreshCookieOptions(productionConfig).secure).toBe(true);
+    expect(getRefreshCookieOptions(productionConfig)).toMatchObject({
+      secure: true,
+      sameSite: 'none',
+    });
+  });
+
+  it('supports an explicit same-site production deployment and cookie domain', () => {
+    const productionConfig = createConfig('production', '7d', {
+      AUTH_REFRESH_COOKIE_SAME_SITE: 'lax',
+      AUTH_REFRESH_COOKIE_DOMAIN: '.agenceroserdc.com',
+    });
+
+    expect(getRefreshCookieOptions(productionConfig)).toMatchObject({
+      secure: true,
+      sameSite: 'lax',
+      domain: '.agenceroserdc.com',
+    });
+  });
+
+  it('rejects an insecure SameSite=None cookie', () => {
+    const invalidConfig = createConfig('development', '7d', {
+      AUTH_REFRESH_COOKIE_SAME_SITE: 'none',
+      AUTH_REFRESH_COOKIE_SECURE: 'false',
+    });
+
+    expect(() => getRefreshCookieOptions(invalidConfig)).toThrow(
+      'AUTH_REFRESH_COOKIE_SECURE',
+    );
   });
 
   it('reads only the named cookie and never logs or returns other values', () => {
