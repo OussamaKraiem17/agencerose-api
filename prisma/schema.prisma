@@ -399,6 +399,7 @@ model User {
   supportTickets         SupportTicket[]
   propertyReports        PropertyReport[]
   leadsAsClient          Lead[]                    @relation("ClientLeads")
+  authoredArticles       Article[]                 @relation("ArticleAuthor")
 
   @@index([status])
 }
@@ -1390,4 +1391,28 @@ model ContentPage {
   updatedAt   DateTime  @updatedAt
 
   @@unique([slug, locale])
+}
+
+enum ArticleStatus {
+  DRAFT
+  PUBLISHED
+}
+
+model Article {
+  id            String        @id @default(uuid())
+  slug          String        @unique
+  title         String
+  excerpt       String?
+  body          String
+  coverImageUrl String?
+  category      String?
+  status        ArticleStatus @default(DRAFT)
+  publishedAt   DateTime?
+  authorId      String
+  author        User          @relation("ArticleAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([category])
 }
