@@ -717,6 +717,10 @@ export class AdminService {
     this.ensureDifferentActor(actorId, id);
     const target = await this.getStaffOrThrow(id);
     await this.ensureNotLastActiveSuperAdmin(target);
+    // Keep the user row for audit/history references, but anonymize contact
+    // data using the same convention as regular deleted accounts.
+    const anonymizedEmail = `deleted-${id}@deleted.local`;
+    const anonymizedPhone = `0000000000-${id}`;
     const removed = await this.prisma.$transaction(async (tx) => {
       await tx.session.updateMany({
         where: { userId: id, revokedAt: null },
@@ -727,10 +731,12 @@ export class AdminService {
         data: {
           status: UserStatus.DELETED,
           deletedAt: new Date(),
+          email: anonymizedEmail,
+          phone: anonymizedPhone,
           isInternal: false,
           internalRole: null,
         },
-        select: { id: true, status: true, deletedAt: true },
+        select: { id: true, status: true, deletedAt: true, email: true },
       });
     });
     await this.audit(actorId, "REMOVE_STAFF", "User", id, target, removed);
