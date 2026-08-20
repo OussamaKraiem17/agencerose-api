@@ -18,6 +18,8 @@ import { AuthService } from "./auth.service";
 import { LoginDto } from "./dto/login.dto";
 import { RefreshTokenDto } from "./dto/refresh-token.dto";
 import { RegisterDto } from "./dto/register.dto";
+import { ResendVerificationDto } from "./dto/resend-verification.dto";
+import { VerifyEmailDto } from "./dto/verify-email.dto";
 import {
   getRefreshCookieOptions,
   readRefreshTokenCookie,
@@ -111,6 +113,22 @@ export class AuthController {
   @ApiOperation({ summary: "Register a new user" })
   async register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
+  }
+
+  @Post("verify-email")
+  @Throttle({ default: RATE_LIMITS.auth })
+  @ApiOperation({ summary: "Verify a new user's email with a 6-digit code" })
+  @HttpCode(HttpStatus.OK)
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.authService.verifyEmail(dto);
+  }
+
+  @Post("resend-verification")
+  @Throttle({ default: RATE_LIMITS.auth })
+  @ApiOperation({ summary: "Send a new email verification code" })
+  @HttpCode(HttpStatus.OK)
+  async resendVerification(@Body() dto: ResendVerificationDto) {
+    return this.authService.resendVerificationCode(dto.email);
   }
 
   @Post("login")

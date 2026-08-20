@@ -46,6 +46,11 @@ describe("UsersService", () => {
       preferredCurrency: "USD",
       consentMarketing: true,
       consentWhatsapp: false,
+      passwordHash: "secret",
+      emailVerificationCodeHash: "verification-secret",
+      emailVerificationCodeExpiresAt: new Date(),
+      emailVerificationCodeSentAt: new Date(),
+      emailVerificationAttempts: 2,
       roles: [],
     });
 
@@ -85,6 +90,10 @@ describe("UsersService", () => {
       },
     });
     expect(result).not.toHaveProperty("passwordHash");
+    expect(result).not.toHaveProperty("emailVerificationCodeHash");
+    expect(result).not.toHaveProperty("emailVerificationCodeExpiresAt");
+    expect(result).not.toHaveProperty("emailVerificationCodeSentAt");
+    expect(result).not.toHaveProperty("emailVerificationAttempts");
   });
 
   it("createOwnerProfile creates the profile without granting OWNER before verification", async () => {

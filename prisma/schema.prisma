@@ -374,6 +374,12 @@ model User {
   consentMarketing Boolean   @default(false)
   consentWhatsapp  Boolean   @default(false)
 
+  emailVerifiedAt                DateTime?
+  emailVerificationCodeHash      String?
+  emailVerificationCodeExpiresAt DateTime?
+  emailVerificationCodeSentAt    DateTime?
+  emailVerificationAttempts      Int       @default(0)
+
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
@@ -385,21 +391,21 @@ model User {
   agencyMemberships AgencyMember[]
   promoterProfile   Promoter?
 
-  favorites              Favorite[]
-  savedSearches          SavedSearch[]
-  appointments           Appointment[]             @relation("ClientAppointments")
-  assignedAppointments   Appointment[]             @relation("InternalAppointmentAssignee")
-  conversationParts      ConversationParticipant[]
-  messages               Message[]
-  notifications          Notification[]
-  notificationPreference NotificationPreference?
-  auditLogsAsActor       AuditLog[]                @relation("AuditActor")
-  assignedModerationProperties Property[]          @relation("PropertyModerationAssignee")
-  internalInvitations    InternalInvitation[]      @relation("InternalInvitationInviter")
-  supportTickets         SupportTicket[]
-  propertyReports        PropertyReport[]
-  leadsAsClient          Lead[]                    @relation("ClientLeads")
-  authoredArticles       Article[]                 @relation("ArticleAuthor")
+  favorites                    Favorite[]
+  savedSearches                SavedSearch[]
+  appointments                 Appointment[]             @relation("ClientAppointments")
+  assignedAppointments         Appointment[]             @relation("InternalAppointmentAssignee")
+  conversationParts            ConversationParticipant[]
+  messages                     Message[]
+  notifications                Notification[]
+  notificationPreference       NotificationPreference?
+  auditLogsAsActor             AuditLog[]                @relation("AuditActor")
+  assignedModerationProperties Property[]                @relation("PropertyModerationAssignee")
+  internalInvitations          InternalInvitation[]      @relation("InternalInvitationInviter")
+  supportTickets               SupportTicket[]
+  propertyReports              PropertyReport[]
+  leadsAsClient                Lead[]                    @relation("ClientLeads")
+  authoredArticles             Article[]                 @relation("ArticleAuthor")
 
   @@index([status])
 }
@@ -533,7 +539,7 @@ model AgencyContact {
 }
 
 model InternalCrmClient {
-  id                         String   @id @default(uuid())
+  id                         String    @id @default(uuid())
   fullName                   String
   email                      String?
   phone                      String?
@@ -549,9 +555,9 @@ model InternalCrmClient {
   propertyTypeNeeded         String?
   urgency                    String?
   preferredLocation          String?
-  budgetMin                  Decimal? @db.Decimal(14, 2)
-  budgetMax                  Decimal? @db.Decimal(14, 2)
-  currency                   Currency @default(USD)
+  budgetMin                  Decimal?  @db.Decimal(14, 2)
+  budgetMax                  Decimal?  @db.Decimal(14, 2)
+  currency                   Currency  @default(USD)
   bedroomsNeeded             Int?
   bathroomsNeeded            Int?
   furnishedPreference        String?
@@ -560,14 +566,14 @@ model InternalCrmClient {
   leadSource                 String?
   priority                   String?
   salesStage                 String?
-  decisionMaker              Boolean  @default(false)
+  decisionMaker              Boolean   @default(false)
   nextFollowUpAt             DateTime?
   preferredContact           String?
   notes                      String?
   createdById                String
-  archivedAt                DateTime?
-  createdAt                  DateTime @default(now())
-  updatedAt                  DateTime @updatedAt
+  archivedAt                 DateTime?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
 
   activityNotes InternalCrmNote[]
   followUps     InternalCrmFollowUp[]
@@ -710,16 +716,16 @@ model Property {
   longitude            Float?
   exactLocationConsent Boolean @default(false)
 
-  ownerId        String?
-  owner          OwnerProfile?  @relation(fields: [ownerId], references: [id])
-  ownerContactId String?
-  ownerContact   AgencyContact? @relation("ContactOwnedProperties", fields: [ownerContactId], references: [id])
-  agencyId       String?
-  agency         Agency?        @relation(fields: [agencyId], references: [id])
-  agentId        String?
-  agent          AgentProfile?  @relation("AgentProperties", fields: [agentId], references: [id])
+  ownerId              String?
+  owner                OwnerProfile?  @relation(fields: [ownerId], references: [id])
+  ownerContactId       String?
+  ownerContact         AgencyContact? @relation("ContactOwnedProperties", fields: [ownerContactId], references: [id])
+  agencyId             String?
+  agency               Agency?        @relation(fields: [agencyId], references: [id])
+  agentId              String?
+  agent                AgentProfile?  @relation("AgentProperties", fields: [agentId], references: [id])
   moderationAssigneeId String?
-  moderationAssignee User?      @relation("PropertyModerationAssignee", fields: [moderationAssigneeId], references: [id], onDelete: SetNull)
+  moderationAssignee   User?          @relation("PropertyModerationAssignee", fields: [moderationAssigneeId], references: [id], onDelete: SetNull)
 
   lotId String? @unique
   lot   Lot?    @relation(fields: [lotId], references: [id])
@@ -736,20 +742,20 @@ model Property {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  media         PropertyMedia[]
-  documents     PropertyDocument[]
-  mandates      Mandate[]
-  favorites     Favorite[]
-  appointments  Appointment[]
-  leads         Lead[]
-  deals         Deal[]
-  priceHistory  PropertyPriceHistory[]
-  statusHistory PropertyStatusHistory[]
-  reports       PropertyReport[]
-  campaigns     PremiumCampaign[]
-  stay          Stay?
-  conversations Conversation[]
-  internalCrmNotes InternalCrmNote[]
+  media                PropertyMedia[]
+  documents            PropertyDocument[]
+  mandates             Mandate[]
+  favorites            Favorite[]
+  appointments         Appointment[]
+  leads                Lead[]
+  deals                Deal[]
+  priceHistory         PropertyPriceHistory[]
+  statusHistory        PropertyStatusHistory[]
+  reports              PropertyReport[]
+  campaigns            PremiumCampaign[]
+  stay                 Stay?
+  conversations        Conversation[]
+  internalCrmNotes     InternalCrmNote[]
   internalCrmFollowUps InternalCrmFollowUp[]
 
   @@index([status])
@@ -759,11 +765,11 @@ model Property {
 }
 
 model InternalCrmNote {
-  id                String                @id @default(uuid())
+  id                String                 @id @default(uuid())
   clientId          String
-  client            InternalCrmClient     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client            InternalCrmClient      @relation(fields: [clientId], references: [id], onDelete: Cascade)
   propertyId        String?
-  property          Property?             @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  property          Property?              @relation(fields: [propertyId], references: [id], onDelete: SetNull)
   createdById       String
   type              InternalCrmNoteType
   result            InternalCrmNoteResult?
@@ -772,9 +778,9 @@ model InternalCrmNote {
   importantReminder String?
   followUpAt        DateTime?
   updatedStatus     String?
-  occurredAt        DateTime              @default(now())
-  createdAt         DateTime              @default(now())
-  updatedAt         DateTime              @updatedAt
+  occurredAt        DateTime               @default(now())
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
 
   @@index([clientId, occurredAt])
   @@index([propertyId, occurredAt])
@@ -1080,30 +1086,30 @@ model CommissionPayment {
 // ============================================================================
 
 model Appointment {
-  id              String            @id @default(uuid())
-  propertyId      String
-  property        Property          @relation(fields: [propertyId], references: [id])
-  clientId        String?
-  client          User?             @relation("ClientAppointments", fields: [clientId], references: [id])
-  clientContactId String?
-  clientContact   AgencyContact?    @relation(fields: [clientContactId], references: [id])
+  id                     String            @id @default(uuid())
+  propertyId             String
+  property               Property          @relation(fields: [propertyId], references: [id])
+  clientId               String?
+  client                 User?             @relation("ClientAppointments", fields: [clientId], references: [id])
+  clientContactId        String?
+  clientContact          AgencyContact?    @relation(fields: [clientContactId], references: [id])
   assignedInternalUserId String?
   assignedInternalUser   User?             @relation("InternalAppointmentAssignee", fields: [assignedInternalUserId], references: [id])
-  agentId         String?
-  agent           AgentProfile?     @relation("AgentAppointments", fields: [agentId], references: [id])
-  requestedSlot   DateTime
-  confirmedSlot   DateTime?
-  status          AppointmentStatus @default(REQUESTED)
-  notes           String?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-  feedback        String?
-  followUpAt      DateTime?
-  tasks           Task[]
-
-  @@index([assignedInternalUserId])
+  agentId                String?
+  agent                  AgentProfile?     @relation("AgentAppointments", fields: [agentId], references: [id])
+  requestedSlot          DateTime
+  confirmedSlot          DateTime?
+  status                 AppointmentStatus @default(REQUESTED)
+  notes                  String?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  feedback               String?
+  followUpAt             DateTime?
+  tasks                  Task[]
 
   // Règle critique RG-002 : une visite confirmée ne réserve jamais le bien.
+
+  @@index([assignedInternalUserId])
 }
 
 model Task {

@@ -28,6 +28,10 @@ function normalizeUserRoles(user: any) {
 
 function sanitizeUser(user: any) {
   delete user.passwordHash;
+  delete user.emailVerificationCodeHash;
+  delete user.emailVerificationCodeExpiresAt;
+  delete user.emailVerificationCodeSentAt;
+  delete user.emailVerificationAttempts;
   return {
     ...user,
     roles: normalizeUserRoles(user),
@@ -176,7 +180,14 @@ export class UsersService {
     });
     if (!user) throw new NotFoundException("User not found");
 
-    const { passwordHash: _passwordHash, ...safeUser } = user;
+    const {
+      passwordHash: _passwordHash,
+      emailVerificationCodeHash: _emailVerificationCodeHash,
+      emailVerificationCodeExpiresAt: _emailVerificationCodeExpiresAt,
+      emailVerificationCodeSentAt: _emailVerificationCodeSentAt,
+      emailVerificationAttempts: _emailVerificationAttempts,
+      ...safeUser
+    } = user;
     return { exportedAt: new Date().toISOString(), user: safeUser };
   }
 
