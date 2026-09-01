@@ -1,0 +1,10 @@
+ALTER TABLE "Property"
+ADD COLUMN "negotiable" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "virtualTour" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "availableImmediately" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "hidePrice" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "energyClass" TEXT,
+ADD COLUMN "gesClass" TEXT;
+
+ALTER TABLE "PropertyDocument"
+ADD COLUMN "name" TEXT;

@@ -8,14 +8,14 @@ describe('DiscoveryService', () => {
   beforeEach(() => {
     prisma = {
       property: {
-        findMany: jest.fn(),
-        groupBy: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        groupBy: jest.fn().mockResolvedValue([]),
       },
       agency: {
-        findMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       program: {
-        findMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
 
@@ -58,6 +58,31 @@ describe('DiscoveryService', () => {
         }),
       }),
     );
+  });
+
+  it('redacts precise addresses from homepage property groups', async () => {
+    prisma.property.findMany.mockResolvedValue([
+      {
+        id: 'private-address',
+        status: PropertyStatus.PUBLISHED,
+        exactLocationConsent: false,
+        avenue: '10 Avenue des Orangers',
+        landmark: 'Portail rouge',
+        latitude: -4.321,
+        longitude: 15.312,
+      },
+    ]);
+
+    const result = await service.getHomepage(8);
+
+    for (const property of [...result.featured, ...result.newest, ...result.verified]) {
+      expect(property).toEqual(expect.objectContaining({
+        avenue: null,
+        landmark: null,
+        latitude: null,
+        longitude: null,
+      }));
+    }
   });
 
   it('neighborhoods counts only published properties in each commune', async () => {

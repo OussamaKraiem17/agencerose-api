@@ -4,6 +4,7 @@ import {
   IsDateString,
   IsEnum,
   IsInt,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -56,6 +57,30 @@ export class CreatePropertyDto {
   @IsOptional()
   @IsString()
   pricePeriod?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  negotiable?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  virtualTour?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  availableImmediately?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  hidePrice?: boolean;
+
+  @IsOptional()
+  @IsIn(["A", "B", "C", "D", "E", "F", "G"])
+  energyClass?: string | null;
+
+  @IsOptional()
+  @IsIn(["A", "B", "C", "D", "E", "F", "G"])
+  gesClass?: string | null;
 
   @Type(() => Number)
   @IsOptional()

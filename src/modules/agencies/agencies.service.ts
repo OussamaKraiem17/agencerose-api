@@ -697,6 +697,12 @@ export class AgenciesService {
         price: property.price,
         currency: property.currency,
         pricePeriod: property.pricePeriod,
+        negotiable: property.negotiable,
+        virtualTour: property.virtualTour,
+        availableImmediately: property.availableImmediately,
+        hidePrice: property.hidePrice,
+        energyClass: property.energyClass,
+        gesClass: property.gesClass,
         surfaceArea: property.surfaceArea,
         landArea: property.landArea,
         bedrooms: property.bedrooms,
@@ -724,8 +730,9 @@ export class AgenciesService {
           })),
         },
         documents: {
-          create: property.documents.map(({ type, url, isPrivate }) => ({
+          create: property.documents.map(({ type, name, url, isPrivate }) => ({
             type,
+            name,
             url,
             isPrivate,
           })),

@@ -693,9 +693,15 @@ model Property {
   transactionType TransactionType
   status          PropertyStatus  @default(DRAFT)
 
-  price       Decimal  @db.Decimal(14, 2)
-  currency    Currency @default(USD)
-  pricePeriod String? // ex: "monthly" pour location
+  price                Decimal  @db.Decimal(14, 2)
+  currency             Currency @default(USD)
+  pricePeriod          String? // ex: "monthly" pour location
+  negotiable           Boolean  @default(false)
+  virtualTour          Boolean  @default(false)
+  availableImmediately Boolean  @default(false)
+  hidePrice            Boolean  @default(false)
+  energyClass          String?
+  gesClass             String?
 
   surfaceArea Decimal? @db.Decimal(10, 2)
   landArea    Decimal? @db.Decimal(10, 2)
@@ -823,6 +829,7 @@ model PropertyDocument {
   propertyId String
   property   Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   type       String // TITLE | CONTRACT | PROXY | OTHER
+  name       String?
   url        String
   storageKey String?
   isPrivate  Boolean   @default(true)

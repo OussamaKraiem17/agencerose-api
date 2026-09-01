@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { CampaignType, LotStatus, PartnershipStatus, PropertyStatus, VerificationStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { toPublicProperty } from '../properties/property-access';
 import { DiscoveryLocationLevel } from './dto/discovery-locations.dto';
 
 const DEFAULT_LIMIT = 8;
@@ -177,9 +178,9 @@ export class DiscoveryService {
     ]);
 
     return {
-      featured,
-      newest,
-      verified,
+      featured: featured.map(toPublicProperty),
+      newest: newest.map(toPublicProperty),
+      verified: verified.map(toPublicProperty),
       neighborhoods,
       agencies,
       newPrograms,

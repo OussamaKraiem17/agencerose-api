@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma } from "@prisma/client";
 
 export const publicAgencySelect = {
   id: true,
@@ -30,7 +30,7 @@ export const publicAgentSelect = {
 } satisfies Prisma.AgentProfileSelect;
 
 export const propertyPublicInclude = {
-  media: { orderBy: { order: 'asc' as const } },
+  media: { orderBy: { order: "asc" as const } },
   agency: { select: publicAgencySelect },
   agent: { select: publicAgentSelect },
 } satisfies Prisma.PropertyInclude;
@@ -54,7 +54,7 @@ export const propertyAccessInclude = {
     },
   },
   media: {
-    orderBy: { order: 'asc' as const },
+    orderBy: { order: "asc" as const },
   },
 } satisfies Prisma.PropertyInclude;
 
@@ -62,7 +62,10 @@ export type PropertyWithAccess = Prisma.PropertyGetPayload<{
   include: typeof propertyAccessInclude;
 }>;
 
-export function canManageProperty(property: PropertyWithAccess, userId: string): boolean {
+export function canManageProperty(
+  property: PropertyWithAccess,
+  userId: string,
+): boolean {
   return (
     property.owner?.userId === userId ||
     property.agent?.userId === userId ||
@@ -79,4 +82,18 @@ export function withoutAccessRelations(property: PropertyWithAccess) {
     agent: agent ? publicAgent : null,
     agency: agency ? publicAgency : null,
   };
+}
+
+export function toPublicProperty<T extends Record<string, any>>(
+  property: T,
+): T {
+  if (property.exactLocationConsent !== false) return property;
+
+  return {
+    ...property,
+    avenue: null,
+    landmark: null,
+    latitude: null,
+    longitude: null,
+  } as T;
 }

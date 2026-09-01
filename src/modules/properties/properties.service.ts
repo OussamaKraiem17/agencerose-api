@@ -23,6 +23,7 @@ import {
   propertyAccessInclude,
   propertyPublicInclude,
   PropertyWithAccess,
+  toPublicProperty,
   withoutAccessRelations,
 } from "./property-access";
 import {
@@ -142,7 +143,9 @@ export class PropertiesService {
   }
 
   async findById(propertyId: string) {
-    return withoutAccessRelations(await this.findProperty(propertyId));
+    return toPublicProperty(
+      withoutAccessRelations(await this.findProperty(propertyId)),
+    );
   }
 
   async findAccessibleById(
@@ -152,12 +155,15 @@ export class PropertiesService {
   ) {
     const property = await this.findProperty(propertyId);
 
+    const canManage = Boolean(userId && canManageProperty(property, userId));
+
     if (
       property.status === PropertyStatus.PUBLISHED ||
       isInternal ||
-      (userId && canManageProperty(property, userId))
+      canManage
     ) {
-      return withoutAccessRelations(property);
+      const result = withoutAccessRelations(property);
+      return isInternal || canManage ? result : toPublicProperty(result);
     }
 
     throw new ForbiddenException("Property is not available for your account");
@@ -484,7 +490,7 @@ export class PropertiesService {
     ]);
 
     return {
-      items,
+      items: items.map(toPublicProperty),
       total,
       page,
       limit,
@@ -571,7 +577,7 @@ export class PropertiesService {
     );
     const items = pageIds.flatMap((id) => {
       const property = itemsById.get(id);
-      return property ? [property] : [];
+      return property ? [toPublicProperty(property)] : [];
     });
 
     return {
@@ -699,6 +705,12 @@ export class PropertiesService {
       price: dto.price,
       currency: dto.currency,
       pricePeriod: dto.pricePeriod,
+      negotiable: dto.negotiable,
+      virtualTour: dto.virtualTour,
+      availableImmediately: dto.availableImmediately,
+      hidePrice: dto.hidePrice,
+      energyClass: dto.energyClass,
+      gesClass: dto.gesClass,
       surfaceArea: dto.surfaceArea,
       landArea: dto.landArea,
       bedrooms: dto.bedrooms,
@@ -772,6 +784,12 @@ export class PropertiesService {
       "price",
       "currency",
       "pricePeriod",
+      "negotiable",
+      "virtualTour",
+      "availableImmediately",
+      "hidePrice",
+      "energyClass",
+      "gesClass",
       "surfaceArea",
       "landArea",
       "bedrooms",
@@ -1007,6 +1025,30 @@ export class PropertiesService {
     ) {
       throw new BadRequestException(
         `Only a DRAFT or CORRECTION_REQUESTED property can be submitted for verification; current status is ${property.status}`,
+      );
+    }
+
+    const missingFields = [
+      (!property.title?.trim() ||
+        property.title.trim() === "Brouillon immobilier") &&
+        "un titre",
+      (!property.description?.trim() ||
+        property.description.trim().length < 20) &&
+        "une description d'au moins 20 caracteres",
+      (property.price == null || Number(property.price) <= 1) &&
+        "un prix valide",
+      !property.city?.trim() && "une ville",
+      !property.commune?.trim() && "une commune",
+      !property.neighborhood?.trim() && "un quartier",
+      (!property.surfaceArea || Number(property.surfaceArea) <= 0) &&
+        "une surface",
+      !property.media?.some((item) => item.type === "PHOTO") &&
+        "au moins une photo",
+    ].filter((field): field is string => Boolean(field));
+
+    if (missingFields.length > 0) {
+      throw new BadRequestException(
+        `Annonce incomplete : ajoutez ${missingFields.join(", ")}.`,
       );
     }
 

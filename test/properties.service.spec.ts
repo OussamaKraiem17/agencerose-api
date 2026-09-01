@@ -210,6 +210,13 @@ describe("PropertiesService", () => {
   it("sends a verified agency property to the admin moderation queue", async () => {
     prisma.property.findUnique.mockResolvedValue({
       id: "agency-property",
+      title: "Villa familiale a Gombe",
+      description: "Une description suffisamment detaillee du bien immobilier.",
+      price: 150000,
+      city: "Kinshasa",
+      commune: "Gombe",
+      neighborhood: "Golf",
+      surfaceArea: 240,
       status: PropertyStatus.DRAFT,
       isVerified: true,
       verifiedAt: new Date("2026-08-07T10:00:00Z"),
@@ -220,7 +227,9 @@ describe("PropertiesService", () => {
         partnershipStatus: "ACCEPTED",
         agents: [{ userId: "agency-user" }],
       },
-      media: [],
+      media: [
+        { id: "media-1", type: "PHOTO", url: "https://example.com/photo.jpg" },
+      ],
     });
     prisma.property.update.mockResolvedValue({
       id: "agency-property",
@@ -249,6 +258,54 @@ describe("PropertiesService", () => {
       }),
     });
     expect(result.status).toBe(PropertyStatus.PENDING_VERIFICATION);
+  });
+
+  it("rejects an incomplete draft before verification", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "incomplete-property",
+      title: "Brouillon immobilier",
+      description: null,
+      price: 1,
+      city: null,
+      commune: null,
+      neighborhood: null,
+      surfaceArea: null,
+      status: PropertyStatus.DRAFT,
+      media: [],
+      ...accessRelations("owner-user"),
+    });
+
+    await expect(
+      service.submitForVerification("incomplete-property", "owner-user"),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.property.update).not.toHaveBeenCalled();
+    expect(prisma.propertyStatusHistory.create).not.toHaveBeenCalled();
+  });
+
+  it("redacts precise address fields from public search results without consent", async () => {
+    prisma.property.findMany.mockResolvedValue([
+      {
+        id: "private-address",
+        status: PropertyStatus.PUBLISHED,
+        exactLocationConsent: false,
+        avenue: "10 Avenue des Orangers",
+        landmark: "Portail rouge",
+        latitude: -4.321,
+        longitude: 15.312,
+      },
+    ]);
+    prisma.property.count.mockResolvedValue(1);
+
+    const result = await service.searchPublic({ page: 1, limit: 20 });
+
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({
+        avenue: null,
+        landmark: null,
+        latitude: null,
+        longitude: null,
+      }),
+    );
   });
 
   it("changeStatus accepts valid transition DRAFT -> PENDING_DOCUMENTS and writes history", async () => {
