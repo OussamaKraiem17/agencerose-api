@@ -824,6 +824,7 @@ model PropertyDocument {
   property   Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   type       String // TITLE | CONTRACT | PROXY | OTHER
   url        String
+  storageKey String?
   isPrivate  Boolean   @default(true)
   uploadedAt DateTime  @default(now())
   verifiedAt DateTime?

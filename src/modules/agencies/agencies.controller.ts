@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Get,
   Param,
@@ -9,10 +10,15 @@ import {
   Req,
   Query,
   UseGuards,
+  UploadedFile,
+  UseInterceptors,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { FileInterceptor } from "@nestjs/platform-express";
+import type { MulterOptions } from "@nestjs/platform-express/multer/interfaces/multer-options.interface";
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { AgenciesService } from "./agencies.service";
+import type { ImageFile } from "../../common/storage/r2-storage.service";
 import { UpdateAgencyDto } from "./dto/update-agency.dto";
 import {
   AgencyPropertiesQueryDto,
@@ -27,6 +33,17 @@ import {
   UpdateAgencyLocationDto,
   UpdateAgencyLogoDto,
 } from "./dto/agency-profile.dto";
+
+const PROFILE_IMAGE_UPLOAD_OPTIONS: MulterOptions = {
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
+      callback(new BadRequestException("Only JPEG, PNG and WebP images are accepted"), false);
+      return;
+    }
+    callback(null, true);
+  },
+};
 
 @ApiTags("agencies")
 @Controller("agencies")
@@ -91,6 +108,17 @@ export class AgenciesController {
       req.user?.userId ?? req.user?.sub,
       dto,
     );
+  }
+
+  @Post("me/logo/upload")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiConsumes("multipart/form-data")
+  @UseInterceptors(FileInterceptor("file", PROFILE_IMAGE_UPLOAD_OPTIONS))
+  @ApiOperation({ summary: "Upload the agency logo to Cloudflare R2" })
+  uploadLogo(@Req() req: any, @UploadedFile() file: ImageFile) {
+    if (!file) throw new BadRequestException("An image file is required");
+    return this.agenciesService.uploadLogo(req.user?.userId ?? req.user?.sub, file);
   }
 
   @Delete("me/logo")

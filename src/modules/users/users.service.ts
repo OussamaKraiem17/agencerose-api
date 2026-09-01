@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import {
   Currency,
@@ -13,6 +14,7 @@ import {
 } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import * as argon2 from "argon2";
+import { ImageFile, R2StorageService } from "../../common/storage/r2-storage.service";
 
 function normalizeUserRoles(user: any) {
   const roles = Array.isArray(user.roles)
@@ -40,7 +42,10 @@ function sanitizeUser(user: any) {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage?: R2StorageService,
+  ) {}
 
   async findById(id: string) {
     const user = await this.prisma.user.findUnique({
@@ -51,6 +56,7 @@ export class UsersService {
           select: {
             id: true,
             agencyId: true,
+            photoUrl: true,
             verificationStatus: true,
             agency: {
               select: { id: true, name: true, partnershipStatus: true },
@@ -130,6 +136,50 @@ export class UsersService {
     });
 
     return sanitizeUser(updated);
+  }
+
+  async uploadAgentPhoto(id: string, file: ImageFile) {
+    if (!this.storage) {
+      throw new ServiceUnavailableException("Cloudflare R2 image storage is not configured");
+    }
+    const profile = await this.prisma.agentProfile.findUnique({
+      where: { userId: id },
+      select: { id: true, photoUrl: true },
+    });
+    if (!profile) throw new NotFoundException("Agent profile not found");
+
+    const uploaded = await this.storage.uploadAgentPhoto(profile.id, file);
+    try {
+      const updated = await this.prisma.agentProfile.update({
+        where: { id: profile.id },
+        data: { photoUrl: uploaded.url },
+        select: { id: true, photoUrl: true },
+      });
+      if (profile.photoUrl) {
+        await this.storage.deleteImageByUrl(profile.photoUrl).catch(() => undefined);
+      }
+      return updated;
+    } catch (error) {
+      await this.storage.deleteImageByUrl(uploaded.url).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async removeAgentPhoto(id: string) {
+    const profile = await this.prisma.agentProfile.findUnique({
+      where: { userId: id },
+      select: { id: true, photoUrl: true },
+    });
+    if (!profile) throw new NotFoundException("Agent profile not found");
+    const updated = await this.prisma.agentProfile.update({
+      where: { id: profile.id },
+      data: { photoUrl: null },
+      select: { id: true, photoUrl: true },
+    });
+    if (profile.photoUrl && this.storage) {
+      await this.storage.deleteImageByUrl(profile.photoUrl).catch(() => undefined);
+    }
+    return updated;
   }
 
   async changePassword(

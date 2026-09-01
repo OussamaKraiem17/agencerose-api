@@ -62,4 +62,16 @@ describe('DocumentsService', () => {
     expect(prisma.propertyDocument.findMany).toHaveBeenCalledWith({ where: { propertyId: 'prop-1' } });
     expect(documents).toEqual([{ id: 'doc-1', propertyId: 'prop-1', type: 'TITLE', url: 'https://example.com/title.pdf', isPrivate: true }]);
   });
+
+  it('returns documents when the user is a super admin', async () => {
+    prisma.property.findUnique.mockResolvedValueOnce({
+      id: 'prop-1',
+      ...accessRelations('owner-user-1', 'agent-user-1'),
+    });
+    prisma.propertyDocument.findMany.mockResolvedValueOnce([{ id: 'doc-1', propertyId: 'prop-1' }]);
+
+    const documents = await service.findAll('prop-1', 'super-admin-1', ['SUPER_ADMIN']);
+
+    expect(documents).toEqual([{ id: 'doc-1', propertyId: 'prop-1' }]);
+  });
 });

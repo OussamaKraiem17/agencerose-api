@@ -24,12 +24,14 @@ import { MessagesModule } from "./modules/messages/messages.module";
 import { validateEnvironment } from "./config/environment.validation";
 import { AuditLogInterceptor } from "./common/interceptors/audit-log.interceptor";
 import { RATE_LIMITS } from "./config/rate-limit";
+import { StorageModule } from "./common/storage/storage.module";
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
     ThrottlerModule.forRoot([{ name: "default", ...RATE_LIMITS.global }]),
     PrismaModule,
+    StorageModule,
 
     // Modules metier - un module par domaine du cahier des charges
     AuthModule,

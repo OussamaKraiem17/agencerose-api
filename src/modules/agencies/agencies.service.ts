@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import {
   AgencyInvitationStatus,
@@ -30,6 +31,7 @@ import {
   UpdateAgencyLocationDto,
   UpdateAgencyLogoDto,
 } from "./dto/agency-profile.dto";
+import { ImageFile, R2StorageService } from "../../common/storage/r2-storage.service";
 
 function slugify(value: string) {
   return value
@@ -46,6 +48,7 @@ export class AgenciesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly invitationEmail: AgencyInvitationEmailService,
+    private readonly storage?: R2StorageService,
   ) {}
 
   private async getMembership(userId: string) {
@@ -114,7 +117,31 @@ export class AgenciesService {
       where: { id: agency.id },
       data: { logoUrl: null },
     });
+    if (agency.logoUrl && this.storage) {
+      await this.storage.deleteImageByUrl(agency.logoUrl).catch(() => undefined);
+    }
     return { ...updated, slug: slugify(updated.name) };
+  }
+
+  async uploadLogo(userId: string, file: ImageFile) {
+    if (!this.storage) {
+      throw new ServiceUnavailableException("Cloudflare R2 image storage is not configured");
+    }
+    const { agency } = await this.requireManager(userId);
+    const uploaded = await this.storage.uploadAgencyLogo(agency.id, file);
+    try {
+      const updated = await this.prisma.agency.update({
+        where: { id: agency.id },
+        data: { logoUrl: uploaded.url },
+      });
+      if (agency.logoUrl) {
+        await this.storage.deleteImageByUrl(agency.logoUrl).catch(() => undefined);
+      }
+      return { ...updated, slug: slugify(updated.name) };
+    } catch (error) {
+      await this.storage.deleteImageByUrl(uploaded.url).catch(() => undefined);
+      throw error;
+    }
   }
 
   async listLocations(userId: string) {

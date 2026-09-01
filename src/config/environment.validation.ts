@@ -33,6 +33,30 @@ export function validateEnvironment(config: Record<string, unknown>) {
     throw new Error(`Google Drive configuration requires: ${googleDriveKeys.join(', ')}`);
   }
 
+  const r2Keys = [
+    'R2_ACCOUNT_ID',
+    'R2_ACCESS_KEY_ID',
+    'R2_SECRET_ACCESS_KEY',
+    'R2_BUCKET_NAME',
+    'R2_PUBLIC_URL',
+  ] as const;
+  const configuredR2Keys = r2Keys.filter((key) => {
+    const value = config[key];
+    return typeof value === 'string' && value.trim().length > 0;
+  });
+  if (configuredR2Keys.length > 0 && configuredR2Keys.length !== r2Keys.length) {
+    throw new Error(`Cloudflare R2 configuration requires: ${r2Keys.join(', ')}`);
+  }
+  if (configuredR2Keys.length === r2Keys.length) {
+    try {
+      const publicUrl = new URL(String(config.R2_PUBLIC_URL));
+      if (!['http:', 'https:'].includes(publicUrl.protocol)) throw new Error();
+      if (config.NODE_ENV === 'production' && publicUrl.protocol !== 'https:') throw new Error();
+    } catch {
+      throw new Error('R2_PUBLIC_URL must be a valid HTTPS URL in production');
+    }
+  }
+
   const accessSecret = String(config.JWT_ACCESS_SECRET);
   const refreshSecret = String(config.JWT_REFRESH_SECRET);
 

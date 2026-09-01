@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -8,18 +9,34 @@ import {
   Post,
   Req,
   UseGuards,
+  UploadedFile,
+  UseInterceptors,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { FileInterceptor } from "@nestjs/platform-express";
+import type { MulterOptions } from "@nestjs/platform-express/multer/interfaces/multer-options.interface";
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { InternalRole } from "@prisma/client";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { UsersService } from "./users.service";
+import type { ImageFile } from "../../common/storage/r2-storage.service";
 import { AgentRequestDto } from "./dto/agent-request.dto";
 import { UpdateProfileDto } from "./dto/update-profile.dto";
 import { AddRoleDto } from "./dto/add-role.dto";
 import { PromoterRequestDto } from "./dto/promoter-request.dto";
 import { ChangePasswordDto } from "./dto/change-password.dto";
+
+const PROFILE_IMAGE_UPLOAD_OPTIONS: MulterOptions = {
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
+      callback(new BadRequestException("Only JPEG, PNG and WebP images are accepted"), false);
+      return;
+    }
+    callback(null, true);
+  },
+};
 
 @ApiTags("users")
 @Controller("users")
@@ -42,6 +59,25 @@ export class UsersController {
   updateMe(@Req() req: any, @Body() dto: UpdateProfileDto) {
     const userId = req.user?.userId ?? req.user?.sub;
     return this.usersService.updateProfile(userId, dto);
+  }
+
+  @Post("me/photo")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiConsumes("multipart/form-data")
+  @UseInterceptors(FileInterceptor("file", PROFILE_IMAGE_UPLOAD_OPTIONS))
+  @ApiOperation({ summary: "Upload the agent profile photo to Cloudflare R2" })
+  uploadPhoto(@Req() req: any, @UploadedFile() file: ImageFile) {
+    if (!file) throw new BadRequestException("An image file is required");
+    return this.usersService.uploadAgentPhoto(req.user?.userId ?? req.user?.sub, file);
+  }
+
+  @Delete("me/photo")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Delete the agent profile photo" })
+  removePhoto(@Req() req: any) {
+    return this.usersService.removeAgentPhoto(req.user?.userId ?? req.user?.sub);
   }
 
   @Post("me/owner-profile")

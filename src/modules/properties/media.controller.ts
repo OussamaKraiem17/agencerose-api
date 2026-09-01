@@ -33,7 +33,7 @@ export class MediaController {
   @Post('upload')
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FilesInterceptor('files', MAX_PROPERTY_MEDIA_FILES, PROPERTY_MEDIA_UPLOAD_OPTIONS))
-  @ApiOperation({ summary: 'Upload property images to Google Drive' })
+  @ApiOperation({ summary: 'Upload property images to Cloudflare R2' })
   async upload(
     @Param('propertyId') propertyId: string,
     @UploadedFiles() files: Array<{ originalname: string; mimetype: string; buffer: Buffer; size: number }>,

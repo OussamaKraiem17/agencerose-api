@@ -3,13 +3,13 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateMediaDto } from './dto/create-media.dto';
 import { UpdateMediaOrderDto } from './dto/update-media-order.dto';
 import { canManageProperty, propertyAccessInclude } from './property-access';
-import { GoogleDriveStorageService, PropertyImageFile } from './google-drive-storage.service';
+import { ImageFile, R2StorageService } from '../../common/storage/r2-storage.service';
 
 @Injectable()
 export class MediaService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly googleDriveStorage: GoogleDriveStorageService,
+    private readonly storage: R2StorageService,
   ) {}
 
   private async requireManageableProperty(propertyId: string, userId: string) {
@@ -38,13 +38,13 @@ export class MediaService {
     });
   }
 
-  async uploadImages(propertyId: string, files: PropertyImageFile[], userId: string) {
+  async uploadImages(propertyId: string, files: ImageFile[], userId: string) {
     await this.requireManageableProperty(propertyId, userId);
     const existingCount = await this.prisma.propertyMedia.count({ where: { propertyId } });
     const createdMedia = [];
 
     for (const [index, file] of files.entries()) {
-      const uploaded = await this.googleDriveStorage.uploadImage(propertyId, file);
+      const uploaded = await this.storage.uploadImage(propertyId, file);
       try {
         const media = await this.prisma.propertyMedia.create({
           data: {
@@ -56,7 +56,7 @@ export class MediaService {
         });
         createdMedia.push(media);
       } catch (error) {
-        await this.googleDriveStorage.deleteImageByUrl(uploaded.url).catch(() => undefined);
+        await this.storage.deleteImageByUrl(uploaded.url).catch(() => undefined);
         throw error;
       }
     }
@@ -70,7 +70,7 @@ export class MediaService {
     if (!media) return { success: true };
 
     await this.prisma.propertyMedia.delete({ where: { id: media.id } });
-    await this.googleDriveStorage.deleteImageByUrl(media.url).catch(() => undefined);
+    await this.storage.deleteImageByUrl(media.url).catch(() => undefined);
     return { success: true };
   }
 
@@ -93,7 +93,7 @@ export class MediaService {
     }
 
     await this.prisma.propertyMedia.delete({ where: { id: mediaId } });
-    await this.googleDriveStorage.deleteImageByUrl(media.url).catch(() => undefined);
+    await this.storage.deleteImageByUrl(media.url).catch(() => undefined);
     return { success: true };
   }
 

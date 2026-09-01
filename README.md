@@ -13,6 +13,19 @@ Backend NestJS + PostgreSQL (Prisma) de la plateforme immobiliere Agence Rose.
 
 L'API demarre sur `http://localhost:3000/api/v1`, la documentation Swagger sur `http://localhost:3000/docs`.
 
+## Stockage des images (Cloudflare R2)
+
+Les nouvelles photos de biens, logos d'agence et photos d'agents sont envoyés vers Cloudflare R2. Renseigner dans l'environnement du backend :
+
+- `R2_ACCOUNT_ID` : Account ID Cloudflare (pas l'identifiant du bucket)
+- `R2_ACCESS_KEY_ID` et `R2_SECRET_ACCESS_KEY` : clés d'un token API R2 limité à ce bucket
+- `R2_BUCKET_NAME` : nom exact du bucket
+- `R2_PUBLIC_URL` : URL HTTPS publique R2.dev ou domaine personnalisé relié au bucket
+- `R2_DOCUMENTS_BUCKET_NAME` : bucket privé séparé pour les contrats et pièces justificatives
+- `R2_ENDPOINT` : optionnel, par défaut `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com`
+
+Le bucket d'images doit autoriser la lecture publique via `R2_PUBLIC_URL` (ou utiliser un domaine personnalisé). Les documents utilisent `R2_DOCUMENTS_BUCKET_NAME` sans accès public et sont servis par URL signée temporaire. Les objets d'images sont organisés sous `properties/`, `agencies/` et `agents/`.
+
 ## Structure
 
 ```
