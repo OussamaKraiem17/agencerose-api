@@ -29,6 +29,8 @@ type MatchProperty = Pick<
   | 'city'
   | 'commune'
   | 'neighborhood'
+  | 'latitude'
+  | 'longitude'
   | 'qualityScore'
 > & { media: Array<{ url: string }> };
 
@@ -96,6 +98,8 @@ const PROPERTY_SELECT = {
   city: true,
   commune: true,
   neighborhood: true,
+  latitude: true,
+  longitude: true,
   qualityScore: true,
   media: { where: { type: 'PHOTO' }, orderBy: { order: 'asc' as const }, take: 1, select: { url: true } },
 } satisfies Prisma.PropertySelect;
@@ -317,6 +321,43 @@ export class MatchingService {
   }
 
   private locationFactor(client: InternalCrmClient, property: MatchProperty): MatchFactor {
+    const clientLatitude = this.number(client.preferredLatitude);
+    const clientLongitude = this.number(client.preferredLongitude);
+    const radiusKm = this.number(client.preferredRadiusKm);
+    const propertyLatitude = this.number(property.latitude);
+    const propertyLongitude = this.number(property.longitude);
+    if (
+      clientLatitude !== null &&
+      clientLongitude !== null &&
+      radiusKm !== null &&
+      radiusKm > 0 &&
+      propertyLatitude !== null &&
+      propertyLongitude !== null
+    ) {
+      const distanceKm = this.distanceKm(
+        clientLatitude,
+        clientLongitude,
+        propertyLatitude,
+        propertyLongitude,
+      );
+      const insideRadius = distanceKm <= radiusKm;
+      const nearRadius = distanceKm <= radiusKm * 1.25;
+      const score = insideRadius ? 100 : nearRadius ? 55 : 0;
+      return this.factor({
+        key: 'location',
+        label: 'Localisation',
+        clientValue: `${client.preferredLocation || 'Zone sélectionnée'} (${radiusKm} km)`,
+        propertyValue: `${[property.neighborhood, property.commune, property.city].filter(Boolean).join(', ') || 'Bien géolocalisé'} (${distanceKm.toFixed(1)} km)`,
+        score,
+        clientWeight: CLIENT_TO_PROPERTY_WEIGHTS.location,
+        propertyWeight: PROPERTY_TO_CLIENT_WEIGHTS.location,
+        explanation: insideRadius
+          ? 'Le bien se trouve dans le rayon recherché'
+          : nearRadius
+            ? 'Le bien se trouve légèrement au-delà du rayon recherché'
+            : 'Le bien est hors du rayon recherché',
+      });
+    }
     if (!client.preferredLocation?.trim()) return this.unknownFactor('location', 'Localisation');
     const requested = this.locationParts(client.preferredLocation);
     const propertyLocations = [property.neighborhood, property.commune, property.city, property.province]
@@ -460,6 +501,25 @@ export class MatchingService {
     if (value === null || value === undefined) return null;
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
+  }
+
+  private distanceKm(
+    firstLatitude: number,
+    firstLongitude: number,
+    secondLatitude: number,
+    secondLongitude: number,
+  ) {
+    const radians = (value: number) => (value * Math.PI) / 180;
+    const latitudeDelta = radians(secondLatitude - firstLatitude);
+    const longitudeDelta = radians(secondLongitude - firstLongitude);
+    const firstLatitudeRadians = radians(firstLatitude);
+    const secondLatitudeRadians = radians(secondLatitude);
+    const haversine =
+      Math.sin(latitudeDelta / 2) ** 2 +
+      Math.cos(firstLatitudeRadians) *
+        Math.cos(secondLatitudeRadians) *
+        Math.sin(longitudeDelta / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
   }
 
   private budgetLabel(min: number | null, max: number | null, currency: Currency) {

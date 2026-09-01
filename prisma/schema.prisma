@@ -555,6 +555,9 @@ model InternalCrmClient {
   propertyTypeNeeded         String?
   urgency                    String?
   preferredLocation          String?
+  preferredLatitude          Float?
+  preferredLongitude         Float?
+  preferredRadiusKm          Float?
   budgetMin                  Decimal?  @db.Decimal(14, 2)
   budgetMax                  Decimal?  @db.Decimal(14, 2)
   currency                   Currency  @default(USD)

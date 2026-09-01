@@ -924,6 +924,9 @@ export class CrmService {
         propertyTypeNeeded: this.optionalText(dto.propertyTypeNeeded),
         urgency: this.optionalText(dto.urgency),
         preferredLocation: this.optionalText(dto.preferredLocation),
+        preferredLatitude: dto.preferredLatitude,
+        preferredLongitude: dto.preferredLongitude,
+        preferredRadiusKm: dto.preferredRadiusKm,
         budgetMin: dto.budgetMin,
         budgetMax: dto.budgetMax,
         currency: dto.currency,
@@ -994,6 +997,15 @@ export class CrmService {
         : {}),
       ...(dto.preferredLocation !== undefined
         ? { preferredLocation: this.optionalText(dto.preferredLocation) }
+        : {}),
+      ...(dto.preferredLatitude !== undefined
+        ? { preferredLatitude: dto.preferredLatitude }
+        : {}),
+      ...(dto.preferredLongitude !== undefined
+        ? { preferredLongitude: dto.preferredLongitude }
+        : {}),
+      ...(dto.preferredRadiusKm !== undefined
+        ? { preferredRadiusKm: dto.preferredRadiusKm }
         : {}),
       ...(dto.budgetMin !== undefined ? { budgetMin: dto.budgetMin } : {}),
       ...(dto.budgetMax !== undefined ? { budgetMax: dto.budgetMax } : {}),

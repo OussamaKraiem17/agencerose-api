@@ -12,6 +12,9 @@ describe('MatchingService', () => {
     requirementTransactionType: 'Location',
     propertyTypeNeeded: 'Appartement',
     preferredLocation: 'Gombe, Kinshasa',
+    preferredLatitude: null,
+    preferredLongitude: null,
+    preferredRadiusKm: null,
     budgetMin: 1000,
     budgetMax: 1500,
     currency: 'USD',
@@ -43,6 +46,8 @@ describe('MatchingService', () => {
     city: 'Kinshasa',
     commune: 'Gombe',
     neighborhood: null,
+    latitude: -4.3094,
+    longitude: 15.2896,
     qualityScore: 90,
     media: [{ url: 'https://example.com/photo.jpg' }],
   };
@@ -110,6 +115,49 @@ describe('MatchingService', () => {
 
     expect(exchangeRates.getLatestRate).toHaveBeenCalledWith('CDF', 'USD');
     expect(budget).toEqual(expect.objectContaining({ propertyValue: '1400 USD', status: 'MATCH' }));
+  });
+
+  it('uses the selected geographic radius when client and property coordinates are available', async () => {
+    prisma.internalCrmClient.findFirst.mockResolvedValue({
+      ...client,
+      preferredLatitude: -4.3094,
+      preferredLongitude: 15.2896,
+      preferredRadiusKm: 5,
+    });
+
+    const result = await service.pair({ userId: 'staff-1', canViewAll: true }, client.id, property.id);
+    const location = result.factors.find((factor) => factor.key === 'location');
+
+    expect(location).toEqual(
+      expect.objectContaining({
+        status: 'MATCH',
+        explanation: 'Le bien se trouve dans le rayon recherché',
+      }),
+    );
+  });
+
+  it('marks a property outside the selected geographic radius as a mismatch', async () => {
+    prisma.internalCrmClient.findFirst.mockResolvedValue({
+      ...client,
+      preferredLatitude: -4.3094,
+      preferredLongitude: 15.2896,
+      preferredRadiusKm: 2,
+    });
+    prisma.property.findUnique.mockResolvedValue({
+      ...property,
+      latitude: -4.4419,
+      longitude: 15.2663,
+    });
+
+    const result = await service.pair({ userId: 'staff-1', canViewAll: true }, client.id, property.id);
+    const location = result.factors.find((factor) => factor.key === 'location');
+
+    expect(location).toEqual(
+      expect.objectContaining({
+        status: 'MISMATCH',
+        explanation: 'Le bien est hors du rayon recherché',
+      }),
+    );
   });
 
   it('sorts eligible matches first and applies the requested result limit', async () => {

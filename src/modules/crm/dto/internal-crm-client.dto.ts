@@ -31,6 +31,9 @@ export class CreateInternalCrmClientDto {
   @IsOptional() @IsString() propertyTypeNeeded?: string;
   @IsOptional() @IsString() urgency?: string;
   @IsOptional() @IsString() preferredLocation?: string;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-90) @Max(90) preferredLatitude?: number | null;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-180) @Max(180) preferredLongitude?: number | null;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(1) @Max(100) preferredRadiusKm?: number | null;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) budgetMin?: number;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) budgetMax?: number;
   @IsOptional() @IsEnum(Currency) currency?: Currency;
