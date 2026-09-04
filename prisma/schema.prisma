@@ -390,6 +390,7 @@ model User {
   agentProfile      AgentProfile?
   agencyMemberships AgencyMember[]
   promoterProfile   Promoter?
+  commissionnaireProfile Commissionnaire?
 
   favorites                    Favorite[]
   savedSearches                SavedSearch[]
@@ -677,10 +678,36 @@ model Promoter {
   userId             String             @unique
   user               User               @relation(fields: [userId], references: [id])
   companyName        String
+  legalRepresentative String?
+  registrationNumber  String?
+  taxNumber           String?
+  phone               String?
+  email               String?
+  address             String?
+  city                String?
+  website             String?
+  activityDescription String?
   verificationStatus VerificationStatus @default(PENDING)
   createdAt          DateTime           @default(now())
 
   programs Program[]
+}
+
+model Commissionnaire {
+  id                 String             @id @default(uuid())
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id])
+  organizationName   String?
+  phone              String
+  email              String
+  city               String
+  zones              String
+  experience         String
+  website            String?
+  motivation         String
+  termsAccepted      Boolean            @default(false)
+  verificationStatus VerificationStatus @default(PENDING)
+  createdAt          DateTime           @default(now())
 }
 
 // ============================================================================

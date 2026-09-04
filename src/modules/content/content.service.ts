@@ -3,6 +3,7 @@ import { ArticleStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreateArticleDto } from "./dto/create-article.dto";
 import { UpdateArticleDto } from "./dto/update-article.dto";
+import { R2StorageService, type ImageFile } from "../../common/storage/r2-storage.service";
 
 const publicSelect = {
   id: true, slug: true, title: true, excerpt: true, body: true,
@@ -17,7 +18,11 @@ function slugify(value: string) {
 
 @Injectable()
 export class ContentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly storage: R2StorageService) {}
+
+  uploadArticleImage(file: ImageFile) {
+    return this.storage.uploadArticleImage(file);
+  }
 
   listPublished(category?: string) {
     return this.prisma.article.findMany({

@@ -18,9 +18,25 @@ export class SearchPublicPropertyDto {
   @IsEnum(PropertyType)
   type?: PropertyType;
 
+  @Transform(({ value }) =>
+    Array.isArray(value) ? value : value == null ? undefined : [value],
+  )
+  @IsOptional()
+  @IsArray()
+  @IsEnum(PropertyType, { each: true })
+  types?: PropertyType[];
+
   @IsOptional()
   @IsEnum(TransactionType)
   transactionType?: TransactionType;
+
+  @Transform(({ value }) =>
+    Array.isArray(value) ? value : value == null ? undefined : [value],
+  )
+  @IsOptional()
+  @IsArray()
+  @IsEnum(TransactionType, { each: true })
+  transactionTypes?: TransactionType[];
 
   @IsOptional()
   @IsString()

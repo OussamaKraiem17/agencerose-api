@@ -14,7 +14,12 @@ import {
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { MulterOptions } from "@nestjs/platform-express/multer/interfaces/multer-options.interface";
-import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from "@nestjs/swagger";
+import {
+  ApiBearerAuth,
+  ApiConsumes,
+  ApiOperation,
+  ApiTags,
+} from "@nestjs/swagger";
 import { InternalRole } from "@prisma/client";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { RolesGuard } from "../../common/guards/roles.guard";
@@ -26,12 +31,16 @@ import { UpdateProfileDto } from "./dto/update-profile.dto";
 import { AddRoleDto } from "./dto/add-role.dto";
 import { PromoterRequestDto } from "./dto/promoter-request.dto";
 import { ChangePasswordDto } from "./dto/change-password.dto";
+import { CommissionnaireRequestDto } from "./dto/commissionnaire-request.dto";
 
 const PROFILE_IMAGE_UPLOAD_OPTIONS: MulterOptions = {
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, callback) => {
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
-      callback(new BadRequestException("Only JPEG, PNG and WebP images are accepted"), false);
+      callback(
+        new BadRequestException("Only JPEG, PNG and WebP images are accepted"),
+        false,
+      );
       return;
     }
     callback(null, true);
@@ -69,7 +78,10 @@ export class UsersController {
   @ApiOperation({ summary: "Upload the agent profile photo to Cloudflare R2" })
   uploadPhoto(@Req() req: any, @UploadedFile() file: ImageFile) {
     if (!file) throw new BadRequestException("An image file is required");
-    return this.usersService.uploadAgentPhoto(req.user?.userId ?? req.user?.sub, file);
+    return this.usersService.uploadAgentPhoto(
+      req.user?.userId ?? req.user?.sub,
+      file,
+    );
   }
 
   @Delete("me/photo")
@@ -77,7 +89,9 @@ export class UsersController {
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: "Delete the agent profile photo" })
   removePhoto(@Req() req: any) {
-    return this.usersService.removeAgentPhoto(req.user?.userId ?? req.user?.sub);
+    return this.usersService.removeAgentPhoto(
+      req.user?.userId ?? req.user?.sub,
+    );
   }
 
   @Post("me/owner-profile")
@@ -126,7 +140,19 @@ export class UsersController {
   @ApiOperation({ summary: "Submit a promoter verification request" })
   submitPromoterRequest(@Req() req: any, @Body() dto: PromoterRequestDto) {
     const userId = req.user?.userId ?? req.user?.sub;
-    return this.usersService.submitPromoterRequest(userId, dto.companyName);
+    return this.usersService.submitPromoterRequest(userId, dto);
+  }
+
+  @Post("me/commissionnaire-request")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Submit a commissionnaire partnership request" })
+  submitCommissionnaireRequest(
+    @Req() req: any,
+    @Body() dto: CommissionnaireRequestDto,
+  ) {
+    const userId = req.user?.userId ?? req.user?.sub;
+    return this.usersService.submitCommissionnaireRequest(userId, dto);
   }
 
   @Post(":id/roles")

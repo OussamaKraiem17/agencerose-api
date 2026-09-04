@@ -334,8 +334,11 @@ export class PropertiesService {
     const filters: Prisma.PropertyWhereInput[] = [];
 
     if (dto.type) filters.push({ type: dto.type });
+    if (dto.types?.length) filters.push({ type: { in: dto.types } });
     if (dto.transactionType)
       filters.push({ transactionType: dto.transactionType });
+    if (dto.transactionTypes?.length)
+      filters.push({ transactionType: { in: dto.transactionTypes } });
     if (dto.city)
       filters.push({ city: { contains: dto.city, mode: "insensitive" } });
     if (dto.commune)

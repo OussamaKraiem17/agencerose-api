@@ -29,6 +29,8 @@ import { randomUUID } from "crypto";
 import * as argon2 from "argon2";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PropertiesService } from "../properties/properties.service";
+import { UsersService } from "../users/users.service";
+import { MessagesService } from "../messages/messages.service";
 import { AdminPropertyQueryDto } from "./dto/admin-property-query.dto";
 import {
   AcceptInternalInvitationDto,
@@ -54,6 +56,8 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly propertiesService: PropertiesService,
     private readonly invitationEmail: InternalInvitationEmailService,
+    private readonly usersService: UsersService,
+    private readonly messagesService: MessagesService,
   ) {}
 
   private staffSelect = {
@@ -771,6 +775,151 @@ export class AdminService {
         roles: { select: { role: true } },
       },
     });
+  }
+
+  async listPromoterRequests(status?: string) {
+    const verificationStatus = status?.trim();
+    if (
+      verificationStatus &&
+      !Object.values(VerificationStatus).includes(
+        verificationStatus as VerificationStatus,
+      )
+    ) {
+      throw new BadRequestException("Invalid promoter request status");
+    }
+    return this.prisma.promoter.findMany({
+      where: verificationStatus
+        ? { verificationStatus: verificationStatus as VerificationStatus }
+        : {},
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      include: {
+        user: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+          },
+        },
+      },
+    });
+  }
+
+  async approvePromoterRequest(userId: string, actorId: string) {
+    const result = await this.usersService.assignRole(
+      userId,
+      ExternalRole.PROMOTER,
+    );
+    await this.audit(
+      actorId,
+      "APPROVE_PROMOTER_REQUEST",
+      "Promoter",
+      userId,
+      null,
+      {
+        verificationStatus: VerificationStatus.VERIFIED,
+      },
+    );
+    return result;
+  }
+
+  async rejectPromoterRequest(userId: string, actorId: string) {
+    const promoter = await this.prisma.promoter.findUnique({
+      where: { userId },
+    });
+    if (!promoter) throw new NotFoundException("Promoter request not found");
+    const updated = await this.prisma.promoter.update({
+      where: { userId },
+      data: { verificationStatus: VerificationStatus.REJECTED },
+    });
+    await this.audit(
+      actorId,
+      "REJECT_PROMOTER_REQUEST",
+      "Promoter",
+      promoter.id,
+      { verificationStatus: promoter.verificationStatus },
+      { verificationStatus: updated.verificationStatus },
+    );
+    return updated;
+  }
+
+  async sendPromoterMessage(
+    actorId: string,
+    promoterUserId: string,
+    dto: { content: string },
+  ) {
+    const promoter = await this.prisma.promoter.findUnique({
+      where: { userId: promoterUserId },
+      select: { id: true },
+    });
+    if (!promoter) throw new NotFoundException("Promoter request not found");
+
+    const conversation = await this.messagesService.createConversation(
+      actorId,
+      {
+        participantId: promoterUserId,
+        message: dto.content.trim(),
+      },
+    );
+    await this.audit(
+      actorId,
+      "MESSAGE_PROMOTER",
+      "Promoter",
+      promoter.id,
+      null,
+      {
+        conversationId: conversation.id,
+      },
+    );
+    return conversation;
+  }
+
+  async listCommissionnaireRequests(status?: string) {
+    const verificationStatus = status?.trim();
+    if (
+      verificationStatus &&
+      !Object.values(VerificationStatus).includes(
+        verificationStatus as VerificationStatus,
+      )
+    ) {
+      throw new BadRequestException("Invalid commissionnaire request status");
+    }
+    return this.prisma.commissionnaire.findMany({
+      where: verificationStatus
+        ? { verificationStatus: verificationStatus as VerificationStatus }
+        : {},
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      include: {
+        user: {
+          select: { id: true, firstName: true, lastName: true, email: true, phone: true },
+        },
+      },
+    });
+  }
+
+  async approveCommissionnaireRequest(userId: string, actorId: string) {
+    const request = await this.prisma.commissionnaire.findUnique({ where: { userId } });
+    if (!request) throw new NotFoundException("Commissionnaire request not found");
+    const updated = await this.prisma.commissionnaire.update({
+      where: { userId },
+      data: { verificationStatus: VerificationStatus.VERIFIED },
+    });
+    await this.audit(actorId, "APPROVE_COMMISSIONNAIRE_REQUEST", "Commissionnaire", request.id, { verificationStatus: request.verificationStatus }, { verificationStatus: updated.verificationStatus });
+    return updated;
+  }
+
+  async rejectCommissionnaireRequest(userId: string, actorId: string) {
+    const request = await this.prisma.commissionnaire.findUnique({ where: { userId } });
+    if (!request) throw new NotFoundException("Commissionnaire request not found");
+    const updated = await this.prisma.commissionnaire.update({
+      where: { userId },
+      data: { verificationStatus: VerificationStatus.REJECTED },
+    });
+    await this.audit(actorId, "REJECT_COMMISSIONNAIRE_REQUEST", "Commissionnaire", request.id, { verificationStatus: request.verificationStatus }, { verificationStatus: updated.verificationStatus });
+    return updated;
   }
 
   async listAgencies() {

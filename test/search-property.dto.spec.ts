@@ -36,6 +36,16 @@ describe("SearchPropertyDto", () => {
     expect(errors).toHaveLength(0);
   });
 
+  it("accepts multiple property and transaction filters", async () => {
+    const dto = Object.assign(new SearchPropertyDto(), {
+      types: ["HOUSE", "VILLA"],
+      transactionTypes: ["RENTAL_LONG", "RENTAL_SHORT"],
+    });
+
+    const errors = await validate(dto);
+    expect(errors).toHaveLength(0);
+  });
+
   it("rejects status on the public search DTO", async () => {
     const dto = Object.assign(new SearchPublicPropertyDto(), {
       status: "DRAFT",

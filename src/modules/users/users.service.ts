@@ -14,7 +14,10 @@ import {
 } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import * as argon2 from "argon2";
-import { ImageFile, R2StorageService } from "../../common/storage/r2-storage.service";
+import {
+  ImageFile,
+  R2StorageService,
+} from "../../common/storage/r2-storage.service";
 
 function normalizeUserRoles(user: any) {
   const roles = Array.isArray(user.roles)
@@ -140,7 +143,9 @@ export class UsersService {
 
   async uploadAgentPhoto(id: string, file: ImageFile) {
     if (!this.storage) {
-      throw new ServiceUnavailableException("Cloudflare R2 image storage is not configured");
+      throw new ServiceUnavailableException(
+        "Cloudflare R2 image storage is not configured",
+      );
     }
     const profile = await this.prisma.agentProfile.findUnique({
       where: { userId: id },
@@ -156,7 +161,9 @@ export class UsersService {
         select: { id: true, photoUrl: true },
       });
       if (profile.photoUrl) {
-        await this.storage.deleteImageByUrl(profile.photoUrl).catch(() => undefined);
+        await this.storage
+          .deleteImageByUrl(profile.photoUrl)
+          .catch(() => undefined);
       }
       return updated;
     } catch (error) {
@@ -177,7 +184,9 @@ export class UsersService {
       select: { id: true, photoUrl: true },
     });
     if (profile.photoUrl && this.storage) {
-      await this.storage.deleteImageByUrl(profile.photoUrl).catch(() => undefined);
+      await this.storage
+        .deleteImageByUrl(profile.photoUrl)
+        .catch(() => undefined);
     }
     return updated;
   }
@@ -287,7 +296,23 @@ export class UsersService {
     });
   }
 
-  async submitPromoterRequest(userId: string, companyName: string) {
+  async submitPromoterRequest(
+    userId: string,
+    request:
+      | string
+      | {
+          companyName: string;
+          legalRepresentative?: string;
+          registrationNumber?: string;
+          taxNumber?: string;
+          phone?: string;
+          email?: string;
+          address?: string;
+          city?: string;
+          website?: string;
+          activityDescription?: string;
+        },
+  ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: { promoterProfile: true },
@@ -301,10 +326,69 @@ export class UsersService {
       return user.promoterProfile;
     }
 
-    return this.prisma.promoter.create({
+    const companyName =
+      typeof request === "string" ? request : request.companyName;
+    const data: Record<string, unknown> = {
+      userId,
+      companyName,
+      verificationStatus: VerificationStatus.PENDING,
+    };
+
+    if (typeof request !== "string") {
+      for (const field of [
+        "legalRepresentative",
+        "registrationNumber",
+        "taxNumber",
+        "phone",
+        "email",
+        "address",
+        "city",
+        "website",
+        "activityDescription",
+      ] as const) {
+        if (request[field] !== undefined) data[field] = request[field];
+      }
+    }
+
+    return this.prisma.promoter.create({ data: data as any });
+  }
+
+  async submitCommissionnaireRequest(
+    userId: string,
+    dto: {
+      organizationName?: string;
+      phone: string;
+      email: string;
+      city: string;
+      zones: string;
+      experience: string;
+      website?: string;
+      motivation: string;
+      termsAccepted: boolean;
+    },
+  ) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { commissionnaireProfile: true },
+    });
+    if (!user) throw new NotFoundException("User not found");
+    if (!dto.termsAccepted) {
+      throw new BadRequestException("Terms acceptance is required");
+    }
+    if (user.commissionnaireProfile) return user.commissionnaireProfile;
+
+    return this.prisma.commissionnaire.create({
       data: {
         userId,
-        companyName,
+        organizationName: dto.organizationName,
+        phone: dto.phone,
+        email: dto.email,
+        city: dto.city,
+        zones: dto.zones,
+        experience: dto.experience,
+        website: dto.website,
+        motivation: dto.motivation,
+        termsAccepted: dto.termsAccepted,
         verificationStatus: VerificationStatus.PENDING,
       },
     });

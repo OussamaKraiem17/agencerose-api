@@ -100,6 +100,10 @@ export class R2StorageService {
     return this.uploadAtPrefix(`agents/${agentProfileId}`, file);
   }
 
+  async uploadArticleImage(file: ImageFile) {
+    return this.uploadAtPrefix("articles", file);
+  }
+
   async deleteImageByUrl(url: string) {
     const configuration = this.getConfiguration();
     const base = new URL(`${configuration.publicUrl}/`);

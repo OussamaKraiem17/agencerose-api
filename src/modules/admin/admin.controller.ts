@@ -31,6 +31,7 @@ import {
   AdminCrmFollowUpQueryDto,
   CreateAdminCrmFollowUpDto,
 } from "./dto/admin-crm-follow-up.dto";
+import { AdminPromoterMessageDto } from "./dto/admin-promoter-message.dto";
 
 @ApiTags("admin")
 @ApiBearerAuth()
@@ -164,6 +165,68 @@ export class AdminController {
   @Get("users")
   listUsers(@Query("q") q?: string, @Query("role") role?: string) {
     return this.adminService.listUsers(q, role);
+  }
+
+  @Get("promoter-requests")
+  @ApiOperation({ summary: "List promoter badge requests" })
+  listPromoterRequests(@Query("status") status?: string) {
+    return this.adminService.listPromoterRequests(status);
+  }
+
+  @Post("promoter-requests/:userId/approve")
+  @ApiOperation({ summary: "Approve a promoter badge request" })
+  approvePromoterRequest(@Req() req: any, @Param("userId") userId: string) {
+    return this.adminService.approvePromoterRequest(
+      userId,
+      req.user?.userId ?? req.user?.sub,
+    );
+  }
+
+  @Post("promoter-requests/:userId/reject")
+  @ApiOperation({ summary: "Reject a promoter badge request" })
+  rejectPromoterRequest(@Req() req: any, @Param("userId") userId: string) {
+    return this.adminService.rejectPromoterRequest(
+      userId,
+      req.user?.userId ?? req.user?.sub,
+    );
+  }
+
+  @Get("commissionnaire-requests")
+  @ApiOperation({ summary: "List commissionnaire partnership requests" })
+  listCommissionnaireRequests(@Query("status") status?: string) {
+    return this.adminService.listCommissionnaireRequests(status);
+  }
+
+  @Post("commissionnaire-requests/:userId/approve")
+  @ApiOperation({ summary: "Approve a commissionnaire partnership request" })
+  approveCommissionnaireRequest(@Req() req: any, @Param("userId") userId: string) {
+    return this.adminService.approveCommissionnaireRequest(
+      userId,
+      req.user?.userId ?? req.user?.sub,
+    );
+  }
+
+  @Post("commissionnaire-requests/:userId/reject")
+  @ApiOperation({ summary: "Reject a commissionnaire partnership request" })
+  rejectCommissionnaireRequest(@Req() req: any, @Param("userId") userId: string) {
+    return this.adminService.rejectCommissionnaireRequest(
+      userId,
+      req.user?.userId ?? req.user?.sub,
+    );
+  }
+
+  @Post("promoter-requests/:userId/messages")
+  @ApiOperation({ summary: "Send a message to a promoter" })
+  sendPromoterMessage(
+    @Req() req: any,
+    @Param("userId") userId: string,
+    @Body() dto: AdminPromoterMessageDto,
+  ) {
+    return this.adminService.sendPromoterMessage(
+      req.user?.userId ?? req.user?.sub,
+      userId,
+      dto,
+    );
   }
 
   @Get("crm-clients")
