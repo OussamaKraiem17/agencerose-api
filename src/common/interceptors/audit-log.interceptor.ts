@@ -2,14 +2,18 @@ import {
   CallHandler,
   ExecutionContext,
   Injectable,
+  Logger,
   NestInterceptor,
 } from "@nestjs/common";
 import { mergeMap, Observable } from "rxjs";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AUDIT_KEY, AuditMetadata } from "../decorators/audit.decorator";
 
 @Injectable()
 export class AuditLogInterceptor implements NestInterceptor {
+  private readonly logger = new Logger(AuditLogInterceptor.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
@@ -34,17 +38,23 @@ export class AuditLogInterceptor implements NestInterceptor {
       mergeMap(async (response) => {
         const entityId = req.params?.id ?? response?.id ?? req.body?.id ?? null;
 
-        await this.prisma.auditLog.create({
-          data: {
-            actorId: req.user?.userId ?? req.user?.sub ?? req.user?.id ?? null,
-            action: this.actionName(req),
-            entityType: auditMetadata.entityType,
-            entityId: String(entityId ?? ""),
-            before,
-            after: this.sanitize(response ?? null),
-            ipAddress: req.ip ?? req.headers?.["x-forwarded-for"] ?? null,
-          },
-        });
+        try {
+          await this.prisma.auditLog.create({
+            data: {
+              actorId: req.user?.userId ?? req.user?.sub ?? req.user?.id ?? null,
+              action: this.actionName(req),
+              entityType: auditMetadata.entityType,
+              entityId: String(entityId ?? ""),
+              before,
+              after: this.sanitize(response ?? null),
+              ipAddress: this.sanitize(req.ip ?? req.headers?.["x-forwarded-for"] ?? null),
+            },
+          });
+        } catch (error) {
+          // Auditing must not turn a successful business operation into a 500.
+          const message = error instanceof Error ? error.message : String(error);
+          this.logger.error(`Unable to persist audit log for ${this.actionName(req)}: ${message}`);
+        }
 
         return response;
       }),
@@ -63,9 +73,18 @@ export class AuditLogInterceptor implements NestInterceptor {
     return path ? `${method} ${path}` : method;
   }
 
-  private sanitize(value: any): any {
-    if (Array.isArray(value)) return value.map((entry) => this.sanitize(entry));
-    if (!value || typeof value !== "object") return value;
+  private sanitize(value: any, seen = new WeakSet<object>()): any {
+    if (value === undefined || value === null) return value ?? null;
+    if (typeof value === "bigint") return value.toString();
+    if (typeof value !== "object") {
+      return typeof value === "function" || typeof value === "symbol"
+        ? undefined
+        : value;
+    }
+    if (value instanceof Date) return value.toISOString();
+    if (Prisma.Decimal.isDecimal(value)) return value.toString();
+    if (seen.has(value)) return "[Circular]";
+    seen.add(value);
 
     const sensitive = new Set([
       "password",
@@ -75,11 +94,22 @@ export class AuditLogInterceptor implements NestInterceptor {
       "refreshToken",
       "authorization",
     ]);
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([key]) => !sensitive.has(key))
-        .map(([key, entry]) => [key, this.sanitize(entry)]),
-    );
+    if (Array.isArray(value)) {
+      const result = value
+        .map((entry) => this.sanitize(entry, seen))
+        .filter((entry) => entry !== undefined);
+      seen.delete(value);
+      return result;
+    }
+
+    const result: Record<string, any> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (sensitive.has(key)) continue;
+      const sanitized = this.sanitize(entry, seen);
+      if (sanitized !== undefined) result[key] = sanitized;
+    }
+    seen.delete(value);
+    return result;
   }
 
   private getAuditMetadata(context: ExecutionContext): AuditMetadata | null {
