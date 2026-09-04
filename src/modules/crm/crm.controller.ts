@@ -59,6 +59,7 @@ import { CrmModeratePropertyDto } from "./dto/crm-moderate-property.dto";
 import { CrmModerationQueryDto } from "./dto/crm-moderation-query.dto";
 import { CreateInternalCrmOwnerDto } from "./dto/create-internal-crm-owner.dto";
 import { Audit } from "../../common/decorators/audit.decorator";
+import { CreatePropertyDto } from "../properties/dto/create-property.dto";
 
 @ApiTags("crm")
 @ApiBearerAuth()
@@ -117,6 +118,13 @@ export class CrmController {
     @Body() dto: CrmModeratePropertyDto,
   ) {
     return this.crm.moderateAssignedProperty(this.internalAccess(req), id, dto);
+  }
+
+  @Post("internal/properties")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
+  createPublishedProperty(@Req() req: any, @Body() dto: CreatePropertyDto) {
+    return this.crm.createPublishedProperty(this.internalAccess(req), dto);
   }
 
   @Get("internal/owners")

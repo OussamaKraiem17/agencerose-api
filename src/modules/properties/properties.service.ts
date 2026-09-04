@@ -771,6 +771,84 @@ export class PropertiesService {
     return created;
   }
 
+  async createPublishedForCrm(
+    agencyId: string,
+    agentId: string,
+    actorId: string,
+    dto: any,
+  ) {
+    const reference = await this.generateUniqueReference();
+    const now = new Date();
+    const created = await this.prisma.property.create({
+      data: {
+        reference,
+        title: dto.title,
+        description: dto.description,
+        type: dto.type,
+        transactionType: dto.transactionType,
+        status: PropertyStatus.PUBLISHED,
+        price: dto.price,
+        currency: dto.currency,
+        pricePeriod: dto.pricePeriod,
+        negotiable: dto.negotiable,
+        virtualTour: dto.virtualTour,
+        availableImmediately: dto.availableImmediately,
+        hidePrice: dto.hidePrice,
+        energyClass: dto.energyClass,
+        gesClass: dto.gesClass,
+        surfaceArea: dto.surfaceArea,
+        landArea: dto.landArea,
+        bedrooms: dto.bedrooms,
+        bathrooms: dto.bathrooms,
+        yearBuilt: dto.yearBuilt,
+        condition: dto.condition,
+        amenities: dto.amenities ?? [],
+        province: dto.province,
+        city: dto.city,
+        commune: dto.commune,
+        neighborhood: dto.neighborhood,
+        avenue: dto.avenue,
+        landmark: dto.landmark,
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        exactLocationConsent: dto.exactLocationConsent,
+        agencyId,
+        agentId,
+        lotId: dto.lotId,
+        qualityScore: dto.qualityScore,
+        duplicateOfId: dto.duplicateOfId,
+        isVerified: true,
+        verifiedAt: now,
+        publishedAt: now,
+        withdrawnAt: dto.withdrawnAt,
+        withdrawalReason: dto.withdrawalReason,
+      },
+    });
+
+    await this.prisma.propertyStatusHistory.create({
+      data: {
+        propertyId: created.id,
+        fromStatus: PropertyStatus.DRAFT,
+        toStatus: PropertyStatus.PUBLISHED,
+        reason: "Publication directe depuis le CRM",
+        changedById: actorId,
+      },
+    });
+
+    if (created.latitude == null && created.longitude == null) {
+      await this.tryAutoGeocode(created.id, {
+        avenue: dto.avenue,
+        landmark: dto.landmark,
+        neighborhood: dto.neighborhood,
+        commune: dto.commune,
+        city: dto.city,
+        province: dto.province,
+      });
+    }
+
+    return this.findProperty(created.id);
+  }
+
   async update(propertyId: string, userId: string, dto: any) {
     const property = await this.findProperty(propertyId);
     this.authorizeUpdate(property, userId);

@@ -54,6 +54,7 @@ import {
 } from "./dto/crm-operations.dto";
 import { CrmModeratePropertyDto } from "./dto/crm-moderate-property.dto";
 import { CreateInternalCrmOwnerDto } from "./dto/create-internal-crm-owner.dto";
+import { CreatePropertyDto } from "../properties/dto/create-property.dto";
 
 const leadInclude = {
   property: {
@@ -1421,6 +1422,33 @@ export class CrmService {
     const agency = member?.agency ?? profile?.agency;
     if (!agency) throw new ForbiddenException("You do not belong to an agency");
     return { agency, member, profile };
+  }
+
+  async createPublishedProperty(
+    access: InternalCrmAccess,
+    dto: CreatePropertyDto,
+  ) {
+    const { agency, profile } = await this.membership(access.userId);
+    const agent = profile?.agencyId === agency.id
+      ? profile
+      : await this.prisma.agentProfile.upsert({
+          where: { userId: access.userId },
+          update: { agencyId: agency.id, isInternal: true },
+          create: {
+            userId: access.userId,
+            agencyId: agency.id,
+            isInternal: true,
+            specialties: [],
+            languages: [],
+          },
+        });
+
+    return this.propertiesService.createPublishedForCrm(
+      agency.id,
+      agent.id,
+      access.userId,
+      dto,
+    );
   }
 
   private async resolveAgent(
