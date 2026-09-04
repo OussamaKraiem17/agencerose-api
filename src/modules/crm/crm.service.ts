@@ -1428,23 +1428,19 @@ export class CrmService {
     access: InternalCrmAccess,
     dto: CreatePropertyDto,
   ) {
-    const { agency, profile } = await this.membership(access.userId);
-    const agent = profile?.agencyId === agency.id
-      ? profile
-      : await this.prisma.agentProfile.upsert({
-          where: { userId: access.userId },
-          update: { agencyId: agency.id, isInternal: true },
-          create: {
-            userId: access.userId,
-            agencyId: agency.id,
-            isInternal: true,
-            specialties: [],
-            languages: [],
-          },
-        });
+    const agent = await this.prisma.agentProfile.upsert({
+      where: { userId: access.userId },
+      update: { isInternal: true },
+      create: {
+        userId: access.userId,
+        isInternal: true,
+        specialties: [],
+        languages: [],
+      },
+    });
 
     return this.propertiesService.createPublishedForCrm(
-      agency.id,
+      null,
       agent.id,
       access.userId,
       dto,

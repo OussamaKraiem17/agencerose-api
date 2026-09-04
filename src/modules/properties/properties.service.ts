@@ -772,7 +772,7 @@ export class PropertiesService {
   }
 
   async createPublishedForCrm(
-    agencyId: string,
+    agencyId: string | null,
     agentId: string,
     actorId: string,
     dto: any,
@@ -812,7 +812,7 @@ export class PropertiesService {
         latitude: dto.latitude,
         longitude: dto.longitude,
         exactLocationConsent: dto.exactLocationConsent,
-        agencyId,
+        agencyId: agencyId ?? null,
         agentId,
         lotId: dto.lotId,
         qualityScore: dto.qualityScore,
