@@ -146,6 +146,14 @@ enum LeadStatus {
   LOST
 }
 
+enum EstimationRequestStatus {
+  NEW
+  IN_REVIEW
+  CONTACTED
+  COMPLETED
+  ARCHIVED
+}
+
 enum InteractionType {
   CALL
   WHATSAPP
@@ -406,6 +414,8 @@ model User {
   supportTickets               SupportTicket[]
   propertyReports              PropertyReport[]
   leadsAsClient                Lead[]                    @relation("ClientLeads")
+  estimationRequests           EstimationRequest[]       @relation("EstimationRequestClient")
+  assignedEstimationRequests   EstimationRequest[]       @relation("EstimationRequestAssignee")
   authoredArticles             Article[]                 @relation("ArticleAuthor")
 
   @@index([status])
@@ -793,11 +803,26 @@ model Property {
   conversations        Conversation[]
   internalCrmNotes     InternalCrmNote[]
   internalCrmFollowUps InternalCrmFollowUp[]
+  translations          PropertyTranslation[]
 
   @@index([status])
   @@index([city, commune])
   @@index([transactionType, type])
   @@index([moderationAssigneeId, status])
+}
+
+model PropertyTranslation {
+  id          String   @id @default(uuid())
+  propertyId  String
+  property    Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  language    String
+  title       String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([propertyId, language])
+  @@index([language])
 }
 
 model InternalCrmNote {
@@ -1026,6 +1051,27 @@ model Lead {
   @@index([agentId])
   @@index([isArchived])
   @@index([status, createdAt])
+}
+
+model EstimationRequest {
+  id                   String                  @id @default(uuid())
+  userId               String?
+  user                 User?                   @relation("EstimationRequestClient", fields: [userId], references: [id], onDelete: SetNull)
+  fullName             String
+  email                String
+  phone                String
+  details              Json
+  images               Json                  @default("[]")
+  status               EstimationRequestStatus @default(NEW)
+  assignedToId         String?
+  assignedTo           User?                   @relation("EstimationRequestAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  adminNotes           String?
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
+
+  @@index([status, createdAt])
+  @@index([assignedToId, status])
+  @@index([email])
 }
 
 model LeadNote {

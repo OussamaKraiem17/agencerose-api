@@ -18,6 +18,7 @@
     "prisma:migrate:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "prisma:seed": "ts-node prisma/seed.ts",
+    "properties:translate": "ts-node scripts/translate-properties.ts",
     "admin:create": "ts-node prisma/create-admin.ts"
   },
   "dependencies": {

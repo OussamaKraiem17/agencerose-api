@@ -104,6 +104,10 @@ export class R2StorageService {
     return this.uploadAtPrefix("articles", file);
   }
 
+  async uploadEstimationImage(requestId: string, file: ImageFile) {
+    return this.uploadAtPrefix(`estimations/${requestId}`, file);
+  }
+
   async deleteImageByUrl(url: string) {
     const configuration = this.getConfiguration();
     const base = new URL(`${configuration.publicUrl}/`);

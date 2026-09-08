@@ -25,6 +25,7 @@ import { validateEnvironment } from "./config/environment.validation";
 import { AuditLogInterceptor } from "./common/interceptors/audit-log.interceptor";
 import { RATE_LIMITS } from "./config/rate-limit";
 import { StorageModule } from "./common/storage/storage.module";
+import { EstimationModule } from "./modules/estimation/estimation.module";
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { StorageModule } from "./common/storage/storage.module";
     ContentModule,
     DiscoveryModule,
     MessagesModule,
+    EstimationModule,
   ],
   controllers: [AppController],
   providers: [

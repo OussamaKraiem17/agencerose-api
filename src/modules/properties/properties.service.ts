@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import {
   ExternalRole,
@@ -18,6 +19,7 @@ import {
 } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { GeocodingService } from "./geocoding.service";
+import { PropertyTranslationService } from "./property-translation.service";
 import {
   canManageProperty,
   propertyAccessInclude,
@@ -100,6 +102,7 @@ export class PropertiesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly geocodingService: GeocodingService = new GeocodingService(),
+    @Optional() private readonly translationService?: PropertyTranslationService,
   ) {}
 
   private static generateReference(): string {
@@ -152,6 +155,7 @@ export class PropertiesService {
     propertyId: string,
     userId?: string,
     isInternal = false,
+    language: "fr" | "en" = "fr",
   ) {
     const property = await this.findProperty(propertyId);
 
@@ -163,7 +167,7 @@ export class PropertiesService {
       canManage
     ) {
       const result = withoutAccessRelations(property);
-      return isInternal || canManage ? result : toPublicProperty(result);
+      return toPublicProperty(result, language);
     }
 
     throw new ForbiddenException("Property is not available for your account");
@@ -493,7 +497,7 @@ export class PropertiesService {
     ]);
 
     return {
-      items: items.map(toPublicProperty),
+      items: items.map((item) => toPublicProperty(item, dto.language)),
       total,
       page,
       limit,
@@ -580,7 +584,7 @@ export class PropertiesService {
     );
     const items = pageIds.flatMap((id) => {
       const property = itemsById.get(id);
-      return property ? [toPublicProperty(property)] : [];
+      return property ? [toPublicProperty(property, dto.language)] : [];
     });
 
     return {
@@ -768,6 +772,8 @@ export class PropertiesService {
       });
     }
 
+    void this.translationService?.translateProperty(created.id, created.title, created.description);
+
     return created;
   }
 
@@ -845,6 +851,8 @@ export class PropertiesService {
         province: dto.province,
       });
     }
+
+    void this.translationService?.translateProperty(created.id, created.title, created.description);
 
     return this.findProperty(created.id);
   }
@@ -925,6 +933,10 @@ export class PropertiesService {
       where: { id: propertyId },
       data: updateData,
     });
+
+    if (dto.title !== undefined || dto.description !== undefined) {
+      void this.translationService?.translateProperty(updated.id, updated.title, updated.description);
+    }
 
     if (
       addressChangedByPayload &&

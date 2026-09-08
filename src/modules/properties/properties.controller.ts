@@ -70,12 +70,12 @@ export class PropertiesController {
   @Get(":id")
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: "Get a property by id, public if published" })
-  findOne(@Req() req: any, @Param("id") id: string) {
+  findOne(@Req() req: any, @Param("id") id: string, @Query("language") language?: "fr" | "en") {
     const userId = req.user?.userId ?? req.user?.sub;
     const isInternal = ["ADMIN", "SUPER_ADMIN", "MODERATOR"].includes(
       req.user?.internalRole,
     );
-    return this.propertiesService.findAccessibleById(id, userId, isInternal);
+    return this.propertiesService.findAccessibleById(id, userId, isInternal, language);
   }
 
   @Post()

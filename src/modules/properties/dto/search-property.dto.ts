@@ -169,6 +169,10 @@ export class SearchPublicPropertyDto {
   @IsOptional()
   @IsIn(["asc", "desc"])
   sortOrder?: "asc" | "desc";
+
+  @IsOptional()
+  @IsIn(["fr", "en"])
+  language?: "fr" | "en" = "fr";
 }
 
 export class SearchPropertyDto extends SearchPublicPropertyDto {

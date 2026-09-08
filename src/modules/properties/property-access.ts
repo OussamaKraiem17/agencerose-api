@@ -31,6 +31,7 @@ export const publicAgentSelect = {
 
 export const propertyPublicInclude = {
   media: { orderBy: { order: "asc" as const } },
+  translations: true,
   agency: { select: publicAgencySelect },
   agent: { select: publicAgentSelect },
 } satisfies Prisma.PropertyInclude;
@@ -56,6 +57,7 @@ export const propertyAccessInclude = {
   media: {
     orderBy: { order: "asc" as const },
   },
+  translations: true,
 } satisfies Prisma.PropertyInclude;
 
 export type PropertyWithAccess = Prisma.PropertyGetPayload<{
@@ -86,11 +88,19 @@ export function withoutAccessRelations(property: PropertyWithAccess) {
 
 export function toPublicProperty<T extends Record<string, any>>(
   property: T,
+  language?: string | number,
 ): T {
-  if (property.exactLocationConsent !== false) return property;
+  const requestedLanguage = typeof language === "string" ? language : "fr";
+  const translations = Array.isArray((property as any).translations) ? (property as any).translations : [];
+  const translation = translations.find((entry: any) => entry.language === requestedLanguage);
+  const { translations: _translations, ...withoutTranslations } = property as any;
+  const localized = translation
+    ? { ...withoutTranslations, title: translation.title, description: translation.description ?? property.description }
+    : withoutTranslations;
+  if (localized.exactLocationConsent !== false) return localized as T;
 
   return {
-    ...property,
+    ...localized,
     avenue: null,
     landmark: null,
     latitude: null,

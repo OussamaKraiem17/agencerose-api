@@ -11,6 +11,7 @@ import { MediaService } from './media.service';
 import { DocumentsController } from './documents.controller';
 import { DocumentsService } from './documents.service';
 import { GeocodingService } from './geocoding.service';
+import { PropertyTranslationService } from './property-translation.service';
 
 // Cycle de vie des biens, recherche, favoris (PUB-*, SEA-*, LIS-*, OWN-*).
 @Module({
@@ -29,6 +30,7 @@ import { GeocodingService } from './geocoding.service';
     MediaService,
     DocumentsService,
     GeocodingService,
+    PropertyTranslationService,
   ],
   exports: [PropertiesService],
 })
