@@ -11,7 +11,7 @@ import {
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { Audit } from "../../common/decorators/audit.decorator";
-import { Roles } from "../../common/decorators/roles.decorator";
+import { ForbiddenRoles, Roles } from "../../common/decorators/roles.decorator";
 import { RolesGuard } from "../../common/guards/roles.guard";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { OptionalJwtAuthGuard } from "../auth/guards/optional-jwt-auth.guard";
@@ -70,18 +70,28 @@ export class PropertiesController {
   @Get(":id")
   @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: "Get a property by id, public if published" })
-  findOne(@Req() req: any, @Param("id") id: string, @Query("language") language?: "fr" | "en") {
+  findOne(
+    @Req() req: any,
+    @Param("id") id: string,
+    @Query("language") language?: "fr" | "en",
+  ) {
     const userId = req.user?.userId ?? req.user?.sub;
     const isInternal = ["ADMIN", "SUPER_ADMIN", "MODERATOR"].includes(
       req.user?.internalRole,
     );
-    return this.propertiesService.findAccessibleById(id, userId, isInternal, language);
+    return this.propertiesService.findAccessibleById(
+      id,
+      userId,
+      isInternal,
+      language,
+    );
   }
 
   @Post()
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles("CLIENT", "OWNER", "AGENT")
+  @ForbiddenRoles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
   @ApiOperation({ summary: "Create a new property draft" })
   create(@Req() req: any, @Body() dto: CreatePropertyDto) {
     const userId = req.user?.userId ?? req.user?.sub;
@@ -105,7 +115,8 @@ export class PropertiesController {
 
   @Post(":id/submit-verification")
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @ForbiddenRoles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
   @ApiOperation({ summary: "Submit an owned property draft for verification" })
   submitForVerification(@Req() req: any, @Param("id") propertyId: string) {
     const userId = req.user?.userId ?? req.user?.sub;
