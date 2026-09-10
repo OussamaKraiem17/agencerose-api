@@ -102,7 +102,8 @@ export class PropertiesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly geocodingService: GeocodingService = new GeocodingService(),
-    @Optional() private readonly translationService?: PropertyTranslationService,
+    @Optional()
+    private readonly translationService?: PropertyTranslationService,
   ) {}
 
   private static generateReference(): string {
@@ -167,7 +168,22 @@ export class PropertiesService {
       canManage
     ) {
       const result = withoutAccessRelations(property);
-      return toPublicProperty(result, language);
+      const translated = await this.translationService?.ensureTranslation(
+        result.id,
+        result.title,
+        result.description,
+        language,
+      );
+      return toPublicProperty(
+        translated
+          ? {
+              ...result,
+              title: translated.title,
+              description: translated.description ?? result.description,
+            }
+          : result,
+        language,
+      );
     }
 
     throw new ForbiddenException("Property is not available for your account");
@@ -496,8 +512,29 @@ export class PropertiesService {
       this.prisma.property.count({ where }),
     ]);
 
+    const localizedItems = await Promise.all(
+      items.map(async (item) => {
+        const translated = await this.translationService?.ensureTranslation(
+          item.id,
+          item.title,
+          item.description,
+          dto.language,
+        );
+        return toPublicProperty(
+          translated
+            ? {
+                ...item,
+                title: translated.title,
+                description: translated.description ?? item.description,
+              }
+            : item,
+          dto.language,
+        );
+      }),
+    );
+
     return {
-      items: items.map((item) => toPublicProperty(item, dto.language)),
+      items: localizedItems,
       total,
       page,
       limit,
@@ -582,13 +619,33 @@ export class PropertiesService {
     const itemsById = new Map(
       pageItems.map((property) => [property.id, property]),
     );
-    const items = pageIds.flatMap((id) => {
-      const property = itemsById.get(id);
-      return property ? [toPublicProperty(property, dto.language)] : [];
-    });
+    const localizedItems = await Promise.all(
+      pageIds.map(async (id) => {
+        const item = itemsById.get(id);
+        if (!item) return null;
+        const translated = await this.translationService?.ensureTranslation(
+          item.id,
+          item.title,
+          item.description,
+          dto.language,
+        );
+        return toPublicProperty(
+          translated
+            ? {
+                ...item,
+                title: translated.title,
+                description: translated.description ?? item.description,
+              }
+            : item,
+          dto.language,
+        );
+      }),
+    ).then((items) =>
+      items.filter((item): item is NonNullable<typeof item> => item !== null),
+    );
 
     return {
-      items,
+      items: localizedItems,
       total,
       page,
       limit,
@@ -772,7 +829,11 @@ export class PropertiesService {
       });
     }
 
-    void this.translationService?.translateProperty(created.id, created.title, created.description);
+    void this.translationService?.translateProperty(
+      created.id,
+      created.title,
+      created.description,
+    );
 
     return created;
   }
@@ -852,7 +913,11 @@ export class PropertiesService {
       });
     }
 
-    void this.translationService?.translateProperty(created.id, created.title, created.description);
+    void this.translationService?.translateProperty(
+      created.id,
+      created.title,
+      created.description,
+    );
 
     return this.findProperty(created.id);
   }
@@ -935,7 +1000,11 @@ export class PropertiesService {
     });
 
     if (dto.title !== undefined || dto.description !== undefined) {
-      void this.translationService?.translateProperty(updated.id, updated.title, updated.description);
+      void this.translationService?.translateProperty(
+        updated.id,
+        updated.title,
+        updated.description,
+      );
     }
 
     if (
