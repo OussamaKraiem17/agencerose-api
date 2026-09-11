@@ -131,6 +131,7 @@ export class CrmController {
   @Patch("internal/properties/:id")
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
+  @ForbiddenRoles()
   updateInternalProperty(
     @Req() req: any,
     @Param("id") id: string,
@@ -142,6 +143,7 @@ export class CrmController {
   @Post("internal/properties/:id/archive")
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
+  @ForbiddenRoles()
   archiveInternalProperty(
     @Req() req: any,
     @Param("id") id: string,
@@ -157,6 +159,7 @@ export class CrmController {
   @Delete("internal/properties/:id")
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
+  @ForbiddenRoles()
   deleteInternalProperty(@Req() req: any, @Param("id") id: string) {
     return this.crm.deleteInternalProperty(this.internalAccess(req), id);
   }

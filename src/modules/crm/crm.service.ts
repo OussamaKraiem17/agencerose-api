@@ -1448,27 +1448,15 @@ export class CrmService {
     );
   }
 
-  private async findInternalProperty(access: InternalCrmAccess, id: string) {
-    const property = await this.prisma.property.findFirst({
-      where: {
-        id,
-        ...(access.canViewAll
-          ? {}
-          : {
-              OR: [
-                { moderationAssigneeId: access.userId },
-                { agent: { userId: access.userId } },
-              ],
-            }),
-      },
+  private async findInternalProperty(id: string) {
+    const property = await this.prisma.property.findUnique({
+      where: { id },
       select: {
         id: true,
         status: true,
-        agent: { select: { userId: true } },
       },
     });
-    if (!property)
-      throw new NotFoundException("Property not found in your CRM scope");
+    if (!property) throw new NotFoundException("Property not found");
     return property;
   }
 
@@ -1477,7 +1465,7 @@ export class CrmService {
     id: string,
     dto: UpdatePropertyDto,
   ) {
-    await this.findInternalProperty(access, id);
+    await this.findInternalProperty(id);
     return this.propertiesService.updateForCrm(id, access.userId, dto);
   }
 
@@ -1486,7 +1474,7 @@ export class CrmService {
     id: string,
     reason?: string,
   ) {
-    const property = await this.findInternalProperty(access, id);
+    const property = await this.findInternalProperty(id);
     if (property.status === PropertyStatus.ARCHIVED) return property;
     const normalizedReason = reason?.trim() || "Archivée depuis le CRM";
     const archived = await this.prisma.property.update({
@@ -1510,13 +1498,23 @@ export class CrmService {
   }
 
   async deleteInternalProperty(access: InternalCrmAccess, id: string) {
-    await this.findInternalProperty(access, id);
+    const property = await this.findInternalProperty(id);
+    const reason = "Supprimée depuis le CRM";
     await this.prisma.property.update({
       where: { id },
       data: {
         status: PropertyStatus.ARCHIVED,
         withdrawnAt: new Date(),
-        withdrawalReason: "Supprimée depuis le CRM",
+        withdrawalReason: reason,
+      },
+    });
+    await this.prisma.propertyStatusHistory.create({
+      data: {
+        propertyId: id,
+        fromStatus: property.status,
+        toStatus: PropertyStatus.ARCHIVED,
+        reason,
+        changedById: access.userId,
       },
     });
     return { deleted: true, id };
