@@ -480,6 +480,44 @@ describe("PropertiesService", () => {
     expect(result.status).toBe(PropertyStatus.UNDER_REVIEW);
   });
 
+  it("keeps a published property published when it is updated from the CRM", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "prop-crm",
+      ...accessRelations(),
+      status: PropertyStatus.PUBLISHED,
+      price: 1000,
+      currency: "USD",
+      city: "Kinshasa",
+      latitude: 1,
+      longitude: 1,
+    });
+    prisma.property.update.mockResolvedValue({
+      id: "prop-crm",
+      status: PropertyStatus.PUBLISHED,
+      price: 1200,
+      city: "Goma",
+    });
+
+    await service.updateForCrm("prop-crm", "crm-user", {
+      price: 1200,
+      city: "Goma",
+    });
+
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "prop-crm" },
+      data: { price: 1200, city: "Goma" },
+    });
+    expect(prisma.propertyPriceHistory.create).toHaveBeenCalledWith({
+      data: {
+        propertyId: "prop-crm",
+        price: 1200,
+        currency: "USD",
+        changedById: "crm-user",
+      },
+    });
+    expect(prisma.propertyStatusHistory.create).not.toHaveBeenCalled();
+  });
+
   it("searchPublic filters only PUBLISHED properties even when other status filters are passed", async () => {
     prisma.property.findMany.mockResolvedValue([
       { id: "prop-10", status: PropertyStatus.PUBLISHED },

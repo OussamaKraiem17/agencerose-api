@@ -60,6 +60,7 @@ import { CrmModerationQueryDto } from "./dto/crm-moderation-query.dto";
 import { CreateInternalCrmOwnerDto } from "./dto/create-internal-crm-owner.dto";
 import { Audit } from "../../common/decorators/audit.decorator";
 import { CreatePropertyDto } from "../properties/dto/create-property.dto";
+import { UpdatePropertyDto } from "../properties/dto/update-property.dto";
 
 @ApiTags("crm")
 @ApiBearerAuth()
@@ -125,6 +126,39 @@ export class CrmController {
   @Roles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
   createPublishedProperty(@Req() req: any, @Body() dto: CreatePropertyDto) {
     return this.crm.createPublishedProperty(this.internalAccess(req), dto);
+  }
+
+  @Patch("internal/properties/:id")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
+  updateInternalProperty(
+    @Req() req: any,
+    @Param("id") id: string,
+    @Body() dto: UpdatePropertyDto,
+  ) {
+    return this.crm.updateInternalProperty(this.internalAccess(req), id, dto);
+  }
+
+  @Post("internal/properties/:id/archive")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
+  archiveInternalProperty(
+    @Req() req: any,
+    @Param("id") id: string,
+    @Body("reason") reason?: string,
+  ) {
+    return this.crm.archiveInternalProperty(
+      this.internalAccess(req),
+      id,
+      reason,
+    );
+  }
+
+  @Delete("internal/properties/:id")
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN")
+  deleteInternalProperty(@Req() req: any, @Param("id") id: string) {
+    return this.crm.deleteInternalProperty(this.internalAccess(req), id);
   }
 
   @Get("internal/owners")

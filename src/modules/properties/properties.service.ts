@@ -228,8 +228,12 @@ export class PropertiesService {
     });
   }
 
-  private authorizeUpdate(property: PropertyWithAccess, userId: string) {
-    if (canManageProperty(property, userId)) {
+  private authorizeUpdate(
+    property: PropertyWithAccess,
+    userId: string,
+    allowInternal = false,
+  ) {
+    if (allowInternal || canManageProperty(property, userId)) {
       return;
     }
     throw new ForbiddenException(
@@ -922,9 +926,14 @@ export class PropertiesService {
     return this.findProperty(created.id);
   }
 
-  async update(propertyId: string, userId: string, dto: any) {
+  async update(
+    propertyId: string,
+    userId: string,
+    dto: any,
+    allowInternal = false,
+  ) {
     const property = await this.findProperty(propertyId);
-    this.authorizeUpdate(property, userId);
+    this.authorizeUpdate(property, userId, allowInternal);
 
     const userProvidedCoordinates =
       dto.latitude !== undefined || dto.longitude !== undefined;
@@ -986,6 +995,7 @@ export class PropertiesService {
     );
 
     const statusNeedsRevalidation =
+      !allowInternal &&
       (property.status === PropertyStatus.APPROVED ||
         property.status === PropertyStatus.PUBLISHED) &&
       (priceChanged || addressChangedByPayload);
@@ -1047,6 +1057,10 @@ export class PropertiesService {
     }
 
     return updated;
+  }
+
+  async updateForCrm(propertyId: string, actorId: string, dto: any) {
+    return this.update(propertyId, actorId, dto, true);
   }
 
   async geocodeProperty(
