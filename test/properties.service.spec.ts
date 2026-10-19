@@ -1,5 +1,10 @@
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
-import { PropertyStatus } from "@prisma/client";
+import {
+  AddressVisibility,
+  MarketingChannel,
+  PropertyStatus,
+  SubmissionPartnerRole,
+} from "@prisma/client";
 import { readFileSync } from "fs";
 import { join } from "path";
 import { PropertiesService } from "../src/modules/properties/properties.service";
@@ -44,6 +49,10 @@ describe("PropertiesService", () => {
       },
       propertyStatusHistory: {
         create: jest.fn(),
+      },
+      propertySubmissionAuthorization: {
+        findUnique: jest.fn(),
+        upsert: jest.fn(),
       },
       user: {
         findUnique: jest.fn(),
@@ -230,6 +239,7 @@ describe("PropertiesService", () => {
       media: [
         { id: "media-1", type: "PHOTO", url: "https://example.com/photo.jpg" },
       ],
+      submissionAuthorization: { declarationAccepted: true },
     });
     prisma.property.update.mockResolvedValue({
       id: "agency-property",
@@ -258,6 +268,85 @@ describe("PropertiesService", () => {
       }),
     });
     expect(result.status).toBe(PropertyStatus.PENDING_VERIFICATION);
+  });
+
+  it("rejects submission when no accepted marketing authorization exists", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "unauthorized-property",
+      title: "Villa familiale a Gombe",
+      description: "Une description suffisamment detaillee du bien immobilier.",
+      price: 150000,
+      city: "Kinshasa",
+      commune: "Gombe",
+      neighborhood: "Golf",
+      surfaceArea: 240,
+      status: PropertyStatus.DRAFT,
+      owner: { userId: "owner-user" },
+      agent: null,
+      agency: null,
+      media: [
+        { id: "media-1", type: "PHOTO", url: "https://example.com/photo.jpg" },
+      ],
+      submissionAuthorization: null,
+    });
+
+    await expect(
+      service.submitForVerification("unauthorized-property", "owner-user"),
+    ).rejects.toThrow("Une autorisation de commercialisation acceptee");
+    expect(prisma.property.update).not.toHaveBeenCalled();
+  });
+
+  it("persists the submitter's marketing authorization and address consent", async () => {
+    prisma.property.findUnique.mockResolvedValue({
+      id: "authorized-property",
+      status: PropertyStatus.DRAFT,
+      owner: { userId: "owner-user" },
+      agent: null,
+      agency: null,
+    });
+    prisma.propertySubmissionAuthorization.upsert.mockResolvedValue({
+      propertyId: "authorized-property",
+      declarationAccepted: true as const,
+    });
+
+    const dto = {
+      fullName: "Partenaire Agence Rose",
+      agencyName: "Agence Rose",
+      phone: "+243 900 000 000",
+      email: "partner@example.com",
+      role: SubmissionPartnerRole.REALTOR,
+      marketingChannels: [MarketingChannel.WEBSITE],
+      publicBuildingNameAllowed: true,
+      addressVisibility: AddressVisibility.FULL_ADDRESS,
+      declarationAccepted: true as const,
+    };
+
+    await service.saveSubmissionAuthorization(
+      "authorized-property",
+      "owner-user",
+      dto,
+    );
+
+    expect(prisma.propertySubmissionAuthorization.upsert).toHaveBeenCalledWith({
+      where: { propertyId: "authorized-property" },
+      create: expect.objectContaining({
+        propertyId: "authorized-property",
+        submittedById: "owner-user",
+        ...dto,
+        declarationVersion: "2026-10-19",
+        acceptedAt: expect.any(Date),
+      }),
+      update: expect.objectContaining({
+        submittedById: "owner-user",
+        ...dto,
+        declarationVersion: "2026-10-19",
+        acceptedAt: expect.any(Date),
+      }),
+    });
+    expect(prisma.property.update).toHaveBeenCalledWith({
+      where: { id: "authorized-property" },
+      data: { exactLocationConsent: true },
+    });
   });
 
   it("rejects an incomplete draft before verification", async () => {
@@ -302,6 +391,74 @@ describe("PropertiesService", () => {
       expect.objectContaining({
         avenue: null,
         landmark: null,
+        latitude: null,
+        longitude: null,
+      }),
+    );
+  });
+
+  it("applies public address and building-name choices without exposing authorization data", async () => {
+    prisma.property.findMany.mockResolvedValue([
+      {
+        id: "confidential-property",
+        status: PropertyStatus.PUBLISHED,
+        buildingName: "Résidence Rose",
+        city: "Kinshasa",
+        commune: "Gombe",
+        neighborhood: "Golf",
+        avenue: "Avenue des Orangers",
+        landmark: "Portail rouge",
+        latitude: -4.321,
+        longitude: 15.312,
+        submissionAuthorization: {
+          fullName: "Partenaire privé",
+          email: "partner@example.com",
+          declarationAccepted: true,
+          addressVisibility: "CONFIDENTIAL",
+          publicBuildingNameAllowed: false,
+        },
+      },
+      {
+        id: "neighborhood-property",
+        status: PropertyStatus.PUBLISHED,
+        buildingName: "Résidence publique",
+        commune: "Gombe",
+        neighborhood: "Golf",
+        avenue: "Avenue des Orangers",
+        latitude: -4.321,
+        longitude: 15.312,
+        submissionAuthorization: {
+          fullName: "Partenaire privé",
+          email: "partner@example.com",
+          declarationAccepted: true,
+          addressVisibility: "NEIGHBORHOOD_ONLY",
+          publicBuildingNameAllowed: true,
+        },
+      },
+    ]);
+    prisma.property.count.mockResolvedValue(2);
+
+    const result = await service.searchPublic({ page: 1, limit: 20 });
+
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({
+        buildingName: null,
+        commune: null,
+        neighborhood: null,
+        avenue: null,
+        landmark: null,
+        latitude: null,
+        longitude: null,
+      }),
+    );
+    expect(result.items[0]).not.toHaveProperty("submissionAuthorization");
+    expect(result.items[0]).not.toHaveProperty("email");
+    expect(result.items[1]).toEqual(
+      expect.objectContaining({
+        buildingName: "Résidence publique",
+        commune: "Gombe",
+        neighborhood: "Golf",
+        avenue: null,
         latitude: null,
         longitude: null,
       }),

@@ -14,6 +14,7 @@ import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import type { Request, Response } from "express";
 import { RATE_LIMITS } from "../../config/rate-limit";
+import { getTrustedOrigins } from "../../config/trusted-origins";
 import { AuthService } from "./auth.service";
 import { LoginDto } from "./dto/login.dto";
 import { RefreshTokenDto } from "./dto/refresh-token.dto";
@@ -59,15 +60,14 @@ export class AuthController {
     const origin = req.headers.origin?.replace(/\/$/, "");
     if (!origin) return;
 
-    const allowedOrigins = [
+    const allowedOrigins = getTrustedOrigins(
+      this.config.get<string>("NODE_ENV", "development"),
       this.config.get<string>("FRONTEND_URL"),
       this.config.get<string>("ADMIN_FRONTEND_URL"),
-      ...this.config.get<string>("CORS_ORIGINS", "").split(","),
-    ]
-      .filter((value): value is string => Boolean(value?.trim()))
-      .map((value) => value.trim().replace(/\/$/, ""));
+      this.config.get<string>("CORS_ORIGINS", ""),
+    );
 
-    if (!allowedOrigins.includes(origin)) {
+    if (!allowedOrigins.has(origin)) {
       throw new ForbiddenException(
         "Origin is not allowed for cookie authentication",
       );

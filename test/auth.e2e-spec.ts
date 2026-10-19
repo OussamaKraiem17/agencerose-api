@@ -333,6 +333,16 @@ describe("AuthController (e2e)", () => {
     expect(prisma.session.findMany).not.toHaveBeenCalled();
   });
 
+  it("POST /auth/refresh accepte les origines locales de développement autorisées par CORS", async () => {
+    await request(app.getHttpServer())
+      .post("/api/v1/auth/refresh")
+      .set("Origin", "http://127.0.0.1:5173")
+      .send({})
+      .expect(401);
+
+    expect(prisma.session.findMany).not.toHaveBeenCalled();
+  });
+
   it("preserve le cookie lors d une course de rotation recente", async () => {
     const recentlyRotatedToken = jwt.sign(
       { sub: "u-1", type: "refresh", jti: "recently-rotated-token" },

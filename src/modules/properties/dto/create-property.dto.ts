@@ -35,6 +35,10 @@ export class CreatePropertyDto {
   @IsString()
   description?: string;
 
+  @IsOptional()
+  @IsString()
+  buildingName?: string;
+
   @IsEnum(PropertyType)
   type!: PropertyType;
 

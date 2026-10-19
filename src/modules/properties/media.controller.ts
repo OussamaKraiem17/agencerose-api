@@ -11,12 +11,21 @@ export const MAX_PROPERTY_MEDIA_FILES = 10;
 
 export const PROPERTY_MEDIA_UPLOAD_OPTIONS: MulterOptions = {
   limits: {
-    fileSize: 10 * 1024 * 1024,
+    fileSize: 50 * 1024 * 1024,
     files: MAX_PROPERTY_MEDIA_FILES,
   },
   fileFilter: (_req, file, callback) => {
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
-      callback(new BadRequestException('Only JPEG, PNG and WebP images are accepted'), false);
+    if (
+      ![
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'video/mp4',
+        'video/webm',
+        'video/quicktime',
+      ].includes(file.mimetype)
+    ) {
+      callback(new BadRequestException('Only JPEG, PNG, WebP, MP4, WebM and MOV media are accepted'), false);
       return;
     }
     callback(null, true);

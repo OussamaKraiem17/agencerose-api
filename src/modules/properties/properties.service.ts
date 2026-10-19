@@ -32,6 +32,7 @@ import {
   SearchPropertyDto,
   SearchPublicPropertyDto,
 } from "./dto/search-property.dto";
+import { PropertySubmissionAuthorizationDto } from "./dto/property-submission-authorization.dto";
 
 const SENSITIVE_ADDRESS_FIELDS = [
   "province",
@@ -767,6 +768,7 @@ export class PropertiesService {
       reference,
       title: dto.title,
       description: dto.description,
+      buildingName: dto.buildingName,
       type: dto.type,
       transactionType: dto.transactionType,
       status: PropertyStatus.DRAFT,
@@ -855,6 +857,7 @@ export class PropertiesService {
         reference,
         title: dto.title,
         description: dto.description,
+        buildingName: dto.buildingName,
         type: dto.type,
         transactionType: dto.transactionType,
         status: PropertyStatus.PUBLISHED,
@@ -942,6 +945,7 @@ export class PropertiesService {
     const allowedFields = [
       "title",
       "description",
+      "buildingName",
       "type",
       "transactionType",
       "price",
@@ -1228,6 +1232,12 @@ export class PropertiesService {
       );
     }
 
+    if (!property.submissionAuthorization?.declarationAccepted) {
+      throw new BadRequestException(
+        "Une autorisation de commercialisation acceptee est obligatoire avant l'envoi.",
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.property.update({
         where: { id: propertyId },
@@ -1254,6 +1264,59 @@ export class PropertiesService {
 
       return updated;
     });
+  }
+
+  async getSubmissionAuthorization(propertyId: string, userId: string) {
+    const property = await this.findProperty(propertyId);
+    this.authorizeUpdate(property, userId);
+    return this.prisma.propertySubmissionAuthorization.findUnique({
+      where: { propertyId },
+    });
+  }
+
+  async saveSubmissionAuthorization(
+    propertyId: string,
+    userId: string,
+    dto: PropertySubmissionAuthorizationDto,
+  ) {
+    const property = await this.findProperty(propertyId);
+    this.authorizeUpdate(property, userId);
+
+    if (
+      property.status !== PropertyStatus.DRAFT &&
+      property.status !== PropertyStatus.CORRECTION_REQUESTED
+    ) {
+      throw new BadRequestException(
+        "L'autorisation ne peut etre modifiee que pour un brouillon ou une annonce a corriger.",
+      );
+    }
+
+    const acceptedAt = new Date();
+    const saved = await this.prisma.propertySubmissionAuthorization.upsert({
+      where: { propertyId },
+      create: {
+        propertyId,
+        submittedById: userId,
+        ...dto,
+        declarationVersion: "2026-10-19",
+        acceptedAt,
+      },
+      update: {
+        submittedById: userId,
+        ...dto,
+        declarationVersion: "2026-10-19",
+        acceptedAt,
+      },
+    });
+
+    await this.prisma.property.update({
+      where: { id: propertyId },
+      data: {
+        exactLocationConsent: dto.addressVisibility === "FULL_ADDRESS",
+      },
+    });
+
+    return saved;
   }
 
   async withdraw(propertyId: string, userId: string, reason: string) {

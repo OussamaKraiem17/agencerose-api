@@ -358,6 +358,29 @@ enum AgencyContactType {
   OWNER
 }
 
+enum SubmissionPartnerRole {
+  REALTOR
+  COMMISSIONNAIRE
+  AGENCY
+  OWNER_REPRESENTATIVE
+  OTHER
+}
+
+enum MarketingChannel {
+  WEBSITE
+  SOCIAL_MEDIA
+  DIGITAL_ADVERTISING
+  PROPERTY_PORTALS
+  WHATSAPP
+  CLIENT_BROCHURES
+}
+
+enum AddressVisibility {
+  FULL_ADDRESS
+  NEIGHBORHOOD_ONLY
+  CONFIDENTIAL
+}
+
 // ============================================================================
 // UTILISATEURS & AUTHENTIFICATION
 // ============================================================================
@@ -392,31 +415,32 @@ model User {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  roles             UserRoleAssignment[]
-  sessions          Session[]
-  ownerProfile      OwnerProfile?
-  agentProfile      AgentProfile?
-  agencyMemberships AgencyMember[]
-  promoterProfile   Promoter?
+  roles                  UserRoleAssignment[]
+  sessions               Session[]
+  ownerProfile           OwnerProfile?
+  agentProfile           AgentProfile?
+  agencyMemberships      AgencyMember[]
+  promoterProfile        Promoter?
   commissionnaireProfile Commissionnaire?
 
-  favorites                    Favorite[]
-  savedSearches                SavedSearch[]
-  appointments                 Appointment[]             @relation("ClientAppointments")
-  assignedAppointments         Appointment[]             @relation("InternalAppointmentAssignee")
-  conversationParts            ConversationParticipant[]
-  messages                     Message[]
-  notifications                Notification[]
-  notificationPreference       NotificationPreference?
-  auditLogsAsActor             AuditLog[]                @relation("AuditActor")
-  assignedModerationProperties Property[]                @relation("PropertyModerationAssignee")
-  internalInvitations          InternalInvitation[]      @relation("InternalInvitationInviter")
-  supportTickets               SupportTicket[]
-  propertyReports              PropertyReport[]
-  leadsAsClient                Lead[]                    @relation("ClientLeads")
-  estimationRequests           EstimationRequest[]       @relation("EstimationRequestClient")
-  assignedEstimationRequests   EstimationRequest[]       @relation("EstimationRequestAssignee")
-  authoredArticles             Article[]                 @relation("ArticleAuthor")
+  favorites                       Favorite[]
+  savedSearches                   SavedSearch[]
+  appointments                    Appointment[]                     @relation("ClientAppointments")
+  assignedAppointments            Appointment[]                     @relation("InternalAppointmentAssignee")
+  conversationParts               ConversationParticipant[]
+  messages                        Message[]
+  notifications                   Notification[]
+  notificationPreference          NotificationPreference?
+  auditLogsAsActor                AuditLog[]                        @relation("AuditActor")
+  assignedModerationProperties    Property[]                        @relation("PropertyModerationAssignee")
+  internalInvitations             InternalInvitation[]              @relation("InternalInvitationInviter")
+  supportTickets                  SupportTicket[]
+  propertyReports                 PropertyReport[]
+  leadsAsClient                   Lead[]                            @relation("ClientLeads")
+  estimationRequests              EstimationRequest[]               @relation("EstimationRequestClient")
+  assignedEstimationRequests      EstimationRequest[]               @relation("EstimationRequestAssignee")
+  authoredArticles                Article[]                         @relation("ArticleAuthor")
+  submittedPropertyAuthorizations PropertySubmissionAuthorization[]
 
   @@index([status])
 }
@@ -684,10 +708,10 @@ model AgentProfile {
 }
 
 model Promoter {
-  id                 String             @id @default(uuid())
-  userId             String             @unique
-  user               User               @relation(fields: [userId], references: [id])
-  companyName        String
+  id                  String             @id @default(uuid())
+  userId              String             @unique
+  user                User               @relation(fields: [userId], references: [id])
+  companyName         String
   legalRepresentative String?
   registrationNumber  String?
   taxNumber           String?
@@ -697,8 +721,8 @@ model Promoter {
   city                String?
   website             String?
   activityDescription String?
-  verificationStatus VerificationStatus @default(PENDING)
-  createdAt          DateTime           @default(now())
+  verificationStatus  VerificationStatus @default(PENDING)
+  createdAt           DateTime           @default(now())
 
   programs Program[]
 }
@@ -729,6 +753,7 @@ model Property {
   reference       String          @unique
   title           String
   description     String?
+  buildingName    String?
   type            PropertyType
   transactionType TransactionType
   status          PropertyStatus  @default(DRAFT)
@@ -788,27 +813,49 @@ model Property {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  media                PropertyMedia[]
-  documents            PropertyDocument[]
-  mandates             Mandate[]
-  favorites            Favorite[]
-  appointments         Appointment[]
-  leads                Lead[]
-  deals                Deal[]
-  priceHistory         PropertyPriceHistory[]
-  statusHistory        PropertyStatusHistory[]
-  reports              PropertyReport[]
-  campaigns            PremiumCampaign[]
-  stay                 Stay?
-  conversations        Conversation[]
-  internalCrmNotes     InternalCrmNote[]
-  internalCrmFollowUps InternalCrmFollowUp[]
-  translations          PropertyTranslation[]
+  media                   PropertyMedia[]
+  submissionAuthorization PropertySubmissionAuthorization?
+  documents               PropertyDocument[]
+  mandates                Mandate[]
+  favorites               Favorite[]
+  appointments            Appointment[]
+  leads                   Lead[]
+  deals                   Deal[]
+  priceHistory            PropertyPriceHistory[]
+  statusHistory           PropertyStatusHistory[]
+  reports                 PropertyReport[]
+  campaigns               PremiumCampaign[]
+  stay                    Stay?
+  conversations           Conversation[]
+  internalCrmNotes        InternalCrmNote[]
+  internalCrmFollowUps    InternalCrmFollowUp[]
+  translations            PropertyTranslation[]
 
   @@index([status])
   @@index([city, commune])
   @@index([transactionType, type])
   @@index([moderationAssigneeId, status])
+}
+
+model PropertySubmissionAuthorization {
+  id                        String                @id @default(uuid())
+  propertyId                String                @unique
+  property                  Property              @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  submittedById             String?
+  submittedBy               User?                 @relation(fields: [submittedById], references: [id], onDelete: SetNull)
+  fullName                  String
+  agencyName                String?
+  phone                     String
+  email                     String
+  role                      SubmissionPartnerRole
+  marketingChannels         MarketingChannel[]
+  publicBuildingNameAllowed Boolean
+  addressVisibility         AddressVisibility
+  declarationAccepted       Boolean               @default(false)
+  declarationVersion        String
+  acceptedAt                DateTime
+  createdAt                 DateTime              @default(now())
+  updatedAt                 DateTime              @updatedAt
 }
 
 model PropertyTranslation {
@@ -1054,20 +1101,20 @@ model Lead {
 }
 
 model EstimationRequest {
-  id                   String                  @id @default(uuid())
-  userId               String?
-  user                 User?                   @relation("EstimationRequestClient", fields: [userId], references: [id], onDelete: SetNull)
-  fullName             String
-  email                String
-  phone                String
-  details              Json
-  images               Json                  @default("[]")
-  status               EstimationRequestStatus @default(NEW)
-  assignedToId         String?
-  assignedTo           User?                   @relation("EstimationRequestAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  adminNotes           String?
-  createdAt            DateTime                @default(now())
-  updatedAt            DateTime                @updatedAt
+  id           String                  @id @default(uuid())
+  userId       String?
+  user         User?                   @relation("EstimationRequestClient", fields: [userId], references: [id], onDelete: SetNull)
+  fullName     String
+  email        String
+  phone        String
+  details      Json
+  images       Json                    @default("[]")
+  status       EstimationRequestStatus @default(NEW)
+  assignedToId String?
+  assignedTo   User?                   @relation("EstimationRequestAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  adminNotes   String?
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
 
   @@index([status, createdAt])
   @@index([assignedToId, status])

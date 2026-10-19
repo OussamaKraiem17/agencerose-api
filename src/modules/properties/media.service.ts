@@ -66,7 +66,7 @@ export class MediaService {
         const media = await this.prisma.propertyMedia.create({
           data: {
             propertyId,
-            type: "PHOTO",
+            type: file.mimetype.startsWith("video/") ? "VIDEO" : "PHOTO",
             url: uploaded.url,
             order: existingCount + index,
           },

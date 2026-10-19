@@ -32,6 +32,13 @@ export const publicAgentSelect = {
 export const propertyPublicInclude = {
   media: { orderBy: { order: "asc" as const } },
   translations: true,
+  submissionAuthorization: {
+    select: {
+      declarationAccepted: true,
+      addressVisibility: true,
+      publicBuildingNameAllowed: true,
+    },
+  },
   agency: { select: publicAgencySelect },
   agent: { select: publicAgentSelect },
 } satisfies Prisma.PropertyInclude;
@@ -56,6 +63,13 @@ export const propertyAccessInclude = {
   },
   media: {
     orderBy: { order: "asc" as const },
+  },
+  submissionAuthorization: {
+    select: {
+      declarationAccepted: true,
+      addressVisibility: true,
+      publicBuildingNameAllowed: true,
+    },
   },
   translations: true,
 } satisfies Prisma.PropertyInclude;
@@ -93,17 +107,47 @@ export function toPublicProperty<T extends Record<string, any>>(
   const requestedLanguage = typeof language === "string" ? language : "fr";
   const translations = Array.isArray((property as any).translations) ? (property as any).translations : [];
   const translation = translations.find((entry: any) => entry.language === requestedLanguage);
-  const { translations: _translations, ...withoutTranslations } = property as any;
+  const {
+    translations: _translations,
+    submissionAuthorization,
+    ...withoutTranslations
+  } = property as any;
   const localized = translation
     ? { ...withoutTranslations, title: translation.title, description: translation.description ?? property.description }
     : withoutTranslations;
-  if (localized.exactLocationConsent !== false) return localized as T;
-
-  return {
+  const publicBuildingNameAllowed =
+    submissionAuthorization?.publicBuildingNameAllowed === true;
+  const result = {
     ...localized,
-    avenue: null,
-    landmark: null,
-    latitude: null,
-    longitude: null,
-  } as T;
+    ...(localized.buildingName !== undefined
+      ? { buildingName: publicBuildingNameAllowed ? localized.buildingName : null }
+      : {}),
+  };
+
+  if (submissionAuthorization?.addressVisibility === "CONFIDENTIAL") {
+    return {
+      ...result,
+      commune: null,
+      neighborhood: null,
+      avenue: null,
+      landmark: null,
+      latitude: null,
+      longitude: null,
+    } as T;
+  }
+
+  if (
+    submissionAuthorization?.addressVisibility === "NEIGHBORHOOD_ONLY" ||
+    (submissionAuthorization == null && localized.exactLocationConsent === false)
+  ) {
+    return {
+      ...result,
+      avenue: null,
+      landmark: null,
+      latitude: null,
+      longitude: null,
+    } as T;
+  }
+
+  return result as T;
 }

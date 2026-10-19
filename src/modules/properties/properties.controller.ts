@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -23,6 +24,7 @@ import {
   SearchPublicPropertyDto,
 } from "./dto/search-property.dto";
 import { UpdatePropertyDto } from "./dto/update-property.dto";
+import { PropertySubmissionAuthorizationDto } from "./dto/property-submission-authorization.dto";
 
 @ApiTags("properties")
 @Controller("properties")
@@ -65,6 +67,28 @@ export class PropertiesController {
   findMyListings(@Req() req: any) {
     const userId = req.user?.userId ?? req.user?.sub;
     return this.propertiesService.findListingsForUser(userId);
+  }
+
+  @Get(":id/submission-authorization")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Get the current user's property marketing authorization" })
+  getSubmissionAuthorization(@Req() req: any, @Param("id") propertyId: string) {
+    const userId = req.user?.userId ?? req.user?.sub;
+    return this.propertiesService.getSubmissionAuthorization(propertyId, userId);
+  }
+
+  @Put(":id/submission-authorization")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Record the property marketing authorization" })
+  saveSubmissionAuthorization(
+    @Req() req: any,
+    @Param("id") propertyId: string,
+    @Body() dto: PropertySubmissionAuthorizationDto,
+  ) {
+    const userId = req.user?.userId ?? req.user?.sub;
+    return this.propertiesService.saveSubmissionAuthorization(propertyId, userId, dto);
   }
 
   @Get(":id")
