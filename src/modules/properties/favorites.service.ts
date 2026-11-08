@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
+import { redactRelatedPropertyPrice } from "./property-pricing";
 
 @Injectable()
 export class FavoritesService {
@@ -25,11 +26,11 @@ export class FavoritesService {
       },
     });
 
-    return { added: true, favorite };
+    return { added: true, favorite: redactRelatedPropertyPrice(favorite) };
   }
 
   async findFavoritesForUser(userId: string) {
-    return this.prisma.favorite.findMany({
+    const favorites = await this.prisma.favorite.findMany({
       where: { userId },
       include: {
         property: {
@@ -41,5 +42,6 @@ export class FavoritesService {
       },
       orderBy: { createdAt: "desc" },
     });
+    return favorites.map(redactRelatedPropertyPrice);
   }
 }

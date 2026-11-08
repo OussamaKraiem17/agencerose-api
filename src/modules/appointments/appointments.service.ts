@@ -12,6 +12,7 @@ import {
 } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CrmService } from "../crm/crm.service";
+import { redactRelatedPropertyPrice } from "../properties/property-pricing";
 
 const propertyInclude = {
   media: {
@@ -66,12 +67,13 @@ export class AppointmentsService {
     @Optional() private readonly crm?: CrmService,
   ) {}
 
-  findForClient(clientId: string) {
-    return this.prisma.appointment.findMany({
+  async findForClient(clientId: string) {
+    const appointments = await this.prisma.appointment.findMany({
       where: { clientId },
       include: { property: { include: propertyInclude } },
       orderBy: { requestedSlot: "desc" },
     });
+    return appointments.map(redactRelatedPropertyPrice);
   }
 
   findForCrmMember(userId: string) {
@@ -257,7 +259,7 @@ export class AppointmentsService {
       message: dto.notes ?? "Demande de visite creee depuis le portail",
     });
 
-    return appointment;
+    return redactRelatedPropertyPrice(appointment);
   }
 
   async cancel(clientId: string, appointmentId: string) {
@@ -276,10 +278,11 @@ export class AppointmentsService {
       );
     }
 
-    return this.prisma.appointment.update({
+    const cancelled = await this.prisma.appointment.update({
       where: { id: appointmentId },
       data: { status: AppointmentStatus.CANCELLED },
       include: { property: { include: propertyInclude } },
     });
+    return redactRelatedPropertyPrice(cancelled);
   }
 }

@@ -698,7 +698,10 @@ describe("PropertiesService", () => {
             expect.objectContaining({
               commune: { contains: "Gombe", mode: "insensitive" },
             }),
-            expect.objectContaining({ price: { gte: 50000, lte: 200000 } }),
+            expect.objectContaining({ OR: [
+              { priceType: "FIXED", price: { gte: 50000, lte: 200000 } },
+              { priceType: "RANGE", priceMin: { lte: 200000 }, priceMax: { gte: 50000 } },
+            ] }),
           ]),
         }),
         orderBy: [{ createdAt: "desc" }, { id: "asc" }],
@@ -741,7 +744,10 @@ describe("PropertiesService", () => {
             expect.objectContaining({
               commune: { contains: "Gombe", mode: "insensitive" },
             }),
-            expect.objectContaining({ price: { gte: 100000, lte: 150000 } }),
+            expect.objectContaining({ OR: [
+              { priceType: "FIXED", price: { gte: 100000, lte: 150000 } },
+              { priceType: "RANGE", priceMin: { lte: 150000 }, priceMax: { gte: 100000 } },
+            ] }),
           ]),
         }),
         orderBy: [{ createdAt: "desc" }, { id: "asc" }],

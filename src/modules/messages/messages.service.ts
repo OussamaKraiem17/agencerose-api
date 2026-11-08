@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CrmService } from "../crm/crm.service";
+import { redactPublicPrice, redactRelatedPropertyPrice } from "../properties/property-pricing";
 
 const userSelect = {
   id: true,
@@ -68,7 +69,7 @@ export class MessagesService {
 
     return conversations.map((conversation) => ({
       id: conversation.id,
-      property: conversation.property,
+      property: redactPublicPrice(conversation.property),
       participants: conversation.participants
         .filter((item) => item.userId !== userId)
         .map((item) => displayUser(item.user)),
@@ -97,7 +98,7 @@ export class MessagesService {
     });
     if (!conversation) throw new NotFoundException("Conversation not found");
     return {
-      ...conversation,
+      ...redactRelatedPropertyPrice(conversation),
       participants: conversation.participants.map((item) => ({
         ...item,
         user: displayUser(item.user),
@@ -148,7 +149,7 @@ export class MessagesService {
     });
 
     if (existingConversation) {
-      return this.prisma.conversation.update({
+      const updated = await this.prisma.conversation.update({
         where: { id: existingConversation.id },
         data: {
           messages: { create: { senderId: userId, content: dto.message } },
@@ -159,6 +160,7 @@ export class MessagesService {
           messages: true,
         },
       });
+      return redactRelatedPropertyPrice(updated);
     }
 
     const conversation = await this.prisma.conversation.create({
@@ -194,7 +196,7 @@ export class MessagesService {
       });
     }
 
-    return conversation;
+    return redactRelatedPropertyPrice(conversation);
   }
 
   async sendMessage(

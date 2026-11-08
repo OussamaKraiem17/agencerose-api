@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { redactPublicPrice } from "./property-pricing";
 
 export const publicAgencySelect = {
   id: true,
@@ -118,7 +119,7 @@ export function toPublicProperty<T extends Record<string, any>>(
   const publicBuildingNameAllowed =
     submissionAuthorization?.publicBuildingNameAllowed === true;
   const result = {
-    ...localized,
+    ...redactPublicPrice(localized),
     ...(localized.buildingName !== undefined
       ? { buildingName: publicBuildingNameAllowed ? localized.buildingName : null }
       : {}),

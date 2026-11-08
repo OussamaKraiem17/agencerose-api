@@ -35,6 +35,9 @@ describe("PropertiesController (e2e)", () => {
       propertyPriceHistory: {
         create: jest.fn(),
       },
+      auditLog: {
+        create: jest.fn(),
+      },
       propertyStatusHistory: {
         create: jest.fn(),
       },
@@ -89,7 +92,7 @@ describe("PropertiesController (e2e)", () => {
   });
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
   });
 
   afterAll(async () => {
@@ -98,7 +101,7 @@ describe("PropertiesController (e2e)", () => {
 
   const tokenForRole = (role: string) => {
     const userId = `${role.toLowerCase()}-1`;
-    const internalRoles = ["MODERATOR", "ADMIN", "SUPER_ADMIN"];
+    const internalRoles = ["MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN"];
     prisma.user.findUnique.mockResolvedValue({
       id: userId,
       status: "ACTIVE",
@@ -141,6 +144,80 @@ describe("PropertiesController (e2e)", () => {
       .expect(400);
 
     expect(prisma.property.findMany).not.toHaveBeenCalled();
+  });
+
+  it("protects stored CRM prices from unauthenticated and external users", async () => {
+    await request(app.getHttpServer()).get("/api/v1/crm/internal/properties").expect(401);
+    for (const role of ["OWNER", "CLIENT", "AGENT"]) {
+      const token = tokenForRole(role);
+      await request(app.getHttpServer())
+        .get("/api/v1/crm/internal/properties")
+        .set("Authorization", `Bearer ${token}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .patch("/api/v1/crm/internal/properties/prop-1")
+        .set("Authorization", `Bearer ${token}`)
+        .send({ hidePrice: false })
+        .expect(403);
+    }
+    expect(prisma.property.findMany).not.toHaveBeenCalled();
+    expect(prisma.property.update).not.toHaveBeenCalled();
+  });
+
+  it.each(["MANAGER", "MODERATOR", "FINANCE", "ADMIN", "SUPER_ADMIN"])(
+    "lets %s read hidden CRM prices while public search redacts them",
+    async (role) => {
+      prisma.property.findMany.mockResolvedValue([{
+        id: "prop-1", status: "PUBLISHED", hidePrice: true,
+        priceType: "RANGE", price: "400000", priceMin: "400000", priceMax: "500000",
+      }]);
+      prisma.property.count.mockResolvedValue(1);
+      const token = tokenForRole(role);
+      const internal = await request(app.getHttpServer())
+        .get("/api/v1/crm/internal/properties?page=2&limit=20")
+        .set("Authorization", `Bearer ${token}`)
+        .expect(200);
+      expect(internal.body.items[0]).toMatchObject({
+        price: "400000", priceMin: "400000", priceMax: "500000", hidePrice: true,
+      });
+      expect(prisma.property.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: { status: "PUBLISHED" }, skip: 20, take: 20,
+      }));
+      const publicResult = await request(app.getHttpServer()).get("/api/v1/properties").expect(200);
+      expect(publicResult.body.items[0]).toMatchObject({ price: null, priceMin: null, priceMax: null });
+    },
+  );
+
+  it("lets a CRM member change pricing and visibility without unpublishing the listing", async () => {
+    let property = {
+      id: "prop-1", title: "Villa", status: "PUBLISHED", currency: "USD",
+      owner: { userId: "owner-1" }, agency: null, agent: null,
+      priceType: "FIXED", price: 400000, priceMin: null, priceMax: null, hidePrice: false,
+    };
+    prisma.property.findUnique.mockImplementation(async () => property);
+    prisma.property.findMany.mockImplementation(async () => [property]);
+    prisma.property.count.mockResolvedValue(1);
+    prisma.property.update.mockImplementation(async ({ data }: { data: Partial<typeof property> }) => {
+      property = { ...property, ...data };
+      return property;
+    });
+    const token = tokenForRole("MODERATOR");
+    const patch = (data: Record<string, unknown>) => request(app.getHttpServer())
+      .patch("/api/v1/crm/internal/properties/prop-1")
+      .set("Authorization", `Bearer ${token}`).send(data);
+    const saved = await patch({ priceType: "RANGE", priceMin: 450000, priceMax: 600000, hidePrice: true }).expect(200);
+    expect(saved.body).toMatchObject({ status: "PUBLISHED", price: 450000, priceMin: 450000, priceMax: 600000, hidePrice: true });
+    const hidden = await request(app.getHttpServer()).get("/api/v1/properties").expect(200);
+    expect(hidden.body.items[0]).toMatchObject({ price: null, priceMin: null, priceMax: null });
+    await patch({ hidePrice: false }).expect(200);
+    const shown = await request(app.getHttpServer()).get("/api/v1/properties").expect(200);
+    expect(shown.body.items[0]).toMatchObject({ priceMin: 450000, priceMax: 600000, hidePrice: false });
+    await patch({ priceMax: 100 }).expect(400);
+    await patch({ price: -1, priceType: "FIXED" }).expect(400);
+    const fixed = await patch({ priceType: "FIXED", price: 550000 }).expect(200);
+    expect(fixed.body).toMatchObject({ price: 550000, priceMin: null, priceMax: null, status: "PUBLISHED" });
+    expect(prisma.propertyStatusHistory.create).not.toHaveBeenCalled();
+    expect(prisma.propertyPriceHistory.create).toHaveBeenCalledWith({ data: expect.objectContaining({ changedById: "moderator-1", price: 550000 }) });
   });
 
   it("POST /properties sans token renvoie 401", async () => {

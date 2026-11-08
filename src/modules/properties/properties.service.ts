@@ -33,6 +33,7 @@ import {
   SearchPublicPropertyDto,
 } from "./dto/search-property.dto";
 import { PropertySubmissionAuthorizationDto } from "./dto/property-submission-authorization.dto";
+import { normalizePropertyPricing } from "./property-pricing";
 
 const SENSITIVE_ADDRESS_FIELDS = [
   "province",
@@ -175,7 +176,7 @@ export class PropertiesService {
         result.description,
         language,
       );
-      return toPublicProperty(
+      const publicProperty = toPublicProperty(
         translated
           ? {
               ...result,
@@ -185,6 +186,9 @@ export class PropertiesService {
           : result,
         language,
       );
+      return canManage || isInternal
+        ? { ...publicProperty, price: property.price, priceType: property.priceType, priceMin: property.priceMin, priceMax: property.priceMax }
+        : publicProperty;
     }
 
     throw new ForbiddenException("Property is not available for your account");
@@ -401,7 +405,16 @@ export class PropertiesService {
       const priceFilter: Prisma.DecimalFilter = {};
       if (dto.minPrice !== undefined) priceFilter.gte = dto.minPrice;
       if (dto.maxPrice !== undefined) priceFilter.lte = dto.maxPrice;
-      filters.push({ price: priceFilter });
+      filters.push({
+        OR: [
+          { priceType: "FIXED", price: priceFilter },
+          {
+            priceType: "RANGE",
+            ...(dto.maxPrice !== undefined ? { priceMin: { lte: dto.maxPrice } } : {}),
+            ...(dto.minPrice !== undefined ? { priceMax: { gte: dto.minPrice } } : {}),
+          },
+        ],
+      });
     }
 
     if (dto.minSurfaceArea !== undefined || dto.maxSurfaceArea !== undefined) {
@@ -755,6 +768,7 @@ export class PropertiesService {
   }
 
   async create(userId: string, dto: any) {
+    const pricing = normalizePropertyPricing(dto, true);
     const reference = await this.generateUniqueReference();
     const { ownerProfile, agentProfile } =
       await this.resolveCreatorProfiles(userId);
@@ -772,7 +786,7 @@ export class PropertiesService {
       type: dto.type,
       transactionType: dto.transactionType,
       status: PropertyStatus.DRAFT,
-      price: dto.price,
+      ...pricing,
       currency: dto.currency,
       pricePeriod: dto.pricePeriod,
       negotiable: dto.negotiable,
@@ -850,6 +864,7 @@ export class PropertiesService {
     actorId: string,
     dto: any,
   ) {
+    const pricing = normalizePropertyPricing(dto);
     const reference = await this.generateUniqueReference();
     const now = new Date();
     const created = await this.prisma.property.create({
@@ -861,7 +876,7 @@ export class PropertiesService {
         type: dto.type,
         transactionType: dto.transactionType,
         status: PropertyStatus.PUBLISHED,
-        price: dto.price,
+        ...pricing,
         currency: dto.currency,
         pricePeriod: dto.pricePeriod,
         negotiable: dto.negotiable,
@@ -992,8 +1007,23 @@ export class PropertiesService {
     const oldPrice = property.price?.toString
       ? property.price.toString()
       : property.price;
-    const priceChanged =
-      dto.price !== undefined && String(dto.price) !== String(oldPrice);
+    const pricingFields = ["price", "priceType", "priceMin", "priceMax"] as const;
+    const hasPricingUpdate = pricingFields.some((key) => dto[key] !== undefined);
+    let priceChanged = false;
+    if (hasPricingUpdate) {
+      const pricing = normalizePropertyPricing(
+        { ...property, ...Object.fromEntries(pricingFields.filter((key) => dto[key] !== undefined).map((key) => [key, dto[key]])) },
+        property.status === PropertyStatus.DRAFT || property.status === PropertyStatus.CORRECTION_REQUESTED,
+      );
+      priceChanged = String(pricing.price) !== String(oldPrice) ||
+        pricing.priceType !== (property.priceType ?? "FIXED") ||
+        String(pricing.priceMin) !== String(property.priceMin ?? null) ||
+        String(pricing.priceMax) !== String(property.priceMax ?? null);
+      updateData.price = pricing.price;
+      if (dto.priceType !== undefined || dto.priceMin !== undefined || dto.priceMax !== undefined || property.priceType === "RANGE") {
+        Object.assign(updateData, pricing);
+      }
+    }
     const addressChangedByPayload = SENSITIVE_ADDRESS_FIELDS.some(
       (field) => dto[field] !== undefined && dto[field] !== property[field],
     );
@@ -1041,7 +1071,7 @@ export class PropertiesService {
       await this.prisma.propertyPriceHistory.create({
         data: {
           propertyId,
-          price: dto.price,
+          price: updateData.price,
           currency: dto.currency ?? property.currency,
           changedById: userId,
         },
@@ -1141,6 +1171,11 @@ export class PropertiesService {
       );
     }
 
+    if (property.priceType === "RANGE" &&
+        (dto.status === PropertyStatus.APPROVED || dto.status === PropertyStatus.PUBLISHED)) {
+      normalizePropertyPricing(property);
+    }
+
     const verificationData =
       dto.status === PropertyStatus.APPROVED
         ? { isVerified: true, verifiedAt: new Date() }
@@ -1231,6 +1266,8 @@ export class PropertiesService {
         `Annonce incomplete : ajoutez ${missingFields.join(", ")}.`,
       );
     }
+
+    if (property.priceType === "RANGE") normalizePropertyPricing(property);
 
     if (!property.submissionAuthorization?.declarationAccepted) {
       throw new BadRequestException(

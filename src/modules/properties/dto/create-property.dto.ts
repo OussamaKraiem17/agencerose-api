@@ -18,6 +18,7 @@ import { Type } from "class-transformer";
 import {
   Currency,
   PropertyStatus,
+  PropertyPriceType,
   PropertyType,
   TransactionType,
 } from "@prisma/client";
@@ -53,6 +54,22 @@ export class CreatePropertyDto {
   @IsNumber()
   @IsPositive()
   price!: number;
+
+  @IsOptional()
+  @IsEnum(PropertyPriceType)
+  priceType?: PropertyPriceType;
+
+  @Type(() => Number)
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsPositive()
+  priceMin?: number | null;
+
+  @Type(() => Number)
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @IsPositive()
+  priceMax?: number | null;
 
   @IsEnum(Currency)
   @IsOptional()

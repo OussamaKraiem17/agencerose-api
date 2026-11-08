@@ -56,6 +56,8 @@ import { CrmModeratePropertyDto } from "./dto/crm-moderate-property.dto";
 import { CreateInternalCrmOwnerDto } from "./dto/create-internal-crm-owner.dto";
 import { CreatePropertyDto } from "../properties/dto/create-property.dto";
 import { UpdatePropertyDto } from "../properties/dto/update-property.dto";
+import { propertyPublicInclude } from "../properties/property-access";
+import { CrmPropertiesQueryDto } from "./dto/crm-properties-query.dto";
 
 const leadInclude = {
   property: {
@@ -1446,6 +1448,23 @@ export class CrmService {
       access.userId,
       dto,
     );
+  }
+
+  async listInternalProperties(query: CrmPropertiesQueryDto) {
+    const { page = 1, limit = 100 } = query;
+    const where = { status: PropertyStatus.PUBLISHED };
+    const [items, total] = await Promise.all([
+      this.prisma.property.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+        include: propertyPublicInclude,
+      }),
+      this.prisma.property.count({ where }),
+    ]);
+    // Authorized CRM editors need the stored amounts, including hidden prices.
+    return { items, total, page, limit };
   }
 
   private async findInternalProperty(id: string) {

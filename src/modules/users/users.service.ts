@@ -14,6 +14,7 @@ import {
 } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import * as argon2 from "argon2";
+import { redactRelatedPropertyPrice } from "../properties/property-pricing";
 import {
   ImageFile,
   R2StorageService,
@@ -247,7 +248,14 @@ export class UsersService {
       emailVerificationAttempts: _emailVerificationAttempts,
       ...safeUser
     } = user;
-    return { exportedAt: new Date().toISOString(), user: safeUser };
+    return {
+      exportedAt: new Date().toISOString(),
+      user: {
+        ...safeUser,
+        favorites: safeUser.favorites.map(redactRelatedPropertyPrice),
+        appointments: safeUser.appointments.map(redactRelatedPropertyPrice),
+      },
+    };
   }
 
   async createOwnerProfile(userId: string) {

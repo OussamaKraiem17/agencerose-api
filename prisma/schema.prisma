@@ -748,6 +748,11 @@ model Commissionnaire {
 // BIENS IMMOBILIERS
 // ============================================================================
 
+enum PropertyPriceType {
+  FIXED
+  RANGE
+}
+
 model Property {
   id              String          @id @default(uuid())
   reference       String          @unique
@@ -759,6 +764,9 @@ model Property {
   status          PropertyStatus  @default(DRAFT)
 
   price                Decimal  @db.Decimal(14, 2)
+  priceType            PropertyPriceType @default(FIXED)
+  priceMin             Decimal? @db.Decimal(14, 2)
+  priceMax             Decimal? @db.Decimal(14, 2)
   currency             Currency @default(USD)
   pricePeriod          String? // ex: "monthly" pour location
   negotiable           Boolean  @default(false)
